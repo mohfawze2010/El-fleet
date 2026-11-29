@@ -239,6 +239,7 @@ button:disabled {background:#999 !important; cursor:not-allowed;}
   overflow: hidden; text-overflow: ellipsis; line-height: 1.35;
   box-shadow: none;
 }
+.branch-multi-wrap:has(.branch-multi-drop.open) { z-index: 6000; }
 .branch-multi-btn:hover { background: rgba(255,255,255,0.32); }
 .branch-multi-drop {
   display: none; position: absolute; top: calc(100% + 3px); right: 0; z-index: 5000;
@@ -362,6 +363,8 @@ button:disabled {background:#999 !important; cursor:not-allowed;}
 .detail-card[open] summary::after { transform: rotate(180deg); color: #075bb5; }
 .dues-row-has-deduction { background: #fff5f5 !important; border-right-color: #dc3545 !important; }
 .dues-row-has-deduction summary { background: #fff5f5; }
+.dues-row-has-refund { background: #f1fbf3 !important; border-right-color: #28a745 !important; }
+.dues-row-has-refund summary { background: #f1fbf3; }
 .dues-money-box { display:inline-block; padding:4px 10px; border-radius:8px; font-size:13px; font-weight:bold; white-space:nowrap; }
 .dues-money-ok { background:#d4edda; color:#155724; border:1px solid #28a745; }
 .dues-money-ded { background:#dc3545; color:#ffffff; border:1px solid #c82333; }
@@ -2377,6 +2380,7 @@ function toggleBranchDropdown(ev) {
     if (!drop) return;
     let willOpen = !drop.classList.contains("open");
     drop.classList.toggle("open");
+    window.__branchDropOpen = willOpen;
     if (willOpen && btn) {
         // وضع القائمة أسفل أو أعلى حسب المساحة المتاحة حتى لا تُقطع
         drop.style.top = "";
@@ -2397,6 +2401,22 @@ function toggleBranchDropdown(ev) {
         }
     }
 }
+function toggleServiceDropdown(ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    let drop = document.getElementById("serviceMultiDrop");
+    if (drop) drop.classList.toggle("open");
+}
+function onServiceRadioChange(val) {
+    let drop = document.getElementById("serviceMultiDrop");
+    if (drop) drop.classList.remove("open");
+    changeServiceType(val);
+}
+document.addEventListener("click", function(e) {
+    let wrap = document.getElementById("serviceMultiWrap");
+    let drop = document.getElementById("serviceMultiDrop");
+    if (!wrap || !drop) return;
+    if (!wrap.contains(e.target)) drop.classList.remove("open");
+});
 function onBranchCheckboxChange() {
     let boxes = document.querySelectorAll("#branchMultiDrop input.branch-cb");
     activeBranches = [];
@@ -2418,10 +2438,10 @@ function clearBranchSelection() {
     onBranchCheckboxChange();
 }
 document.addEventListener("click", function(e) {
-    let wrap = document.querySelector(".branch-multi-wrap");
+    let wrap = document.querySelector("#branchMultiBtn") ? document.querySelector("#branchMultiBtn").parentNode : null;
     let drop = document.getElementById("branchMultiDrop");
     if (!wrap || !drop) return;
-    if (!wrap.contains(e.target)) drop.classList.remove("open");
+    if (!wrap.contains(e.target)) { drop.classList.remove("open"); window.__branchDropOpen = false; }
 });
 
 
@@ -2689,7 +2709,7 @@ function _anaLineChart(days) {
     let max = 0;
     days.forEach(d => act.forEach(s => { if (d[s.k] > max) max = d[s.k]; }));
     if (max === 0) max = 1;
-    const step = 34, padL = 36, padR = 18, padT = 16, padB = 44, H = 230;
+    const step = 32, padL = 36, padR = 34, padT = 16, padB = 44, H = 230;
     // عرض الرسم: لو الأيام قليلة يتمدد على عرض الحاوية بدل ما يتجمّع في الجانب؛ ولو كثيرة يبقى بالتمرير الأفقي
     let _availW = 0;
     try {
@@ -2731,7 +2751,7 @@ function _anaLineChart(days) {
         });
     });
     const legend = defs.map(d => `<label style="display:inline-flex;align-items:center;gap:3px;margin:0;font-size:11px;cursor:pointer;white-space:nowrap;flex:none;"><input type="checkbox" style="width:auto;margin:0;padding:0;" ${on[d.k] ? "checked" : ""} onchange="anaToggleSeries('${d.k}', this.checked)"><span style="width:16px;height:16px;border-radius:50%;background:${d.c};display:inline-block;border:2px solid #fff;box-shadow:0 0 0 1.5px ${d.c};opacity:${on[d.k] ? 1 : 0.3};flex:none;"></span>${d.n}</label>`).join("");
-    const lblBtn = `<button type="button" onclick="anaToggleLabels()" title="${showLbl ? "إخفاء الأرقام" : "إظهار الأرقام"}" style="display:inline-flex;align-items:center;gap:3px;width:auto;margin:0;padding:1px 8px;line-height:1.5;font-size:11px;border-radius:12px;font-family:inherit;white-space:nowrap;flex:none;border:1.5px solid #075bb5;${showLbl ? "background:#075bb5;color:#fff;" : "background:#fff;color:#075bb5;"}">🔢 عرض الأرقام</button>`;
+    const lblBtn = `<button type="button" onclick="anaToggleLabels()" title="${showLbl ? "إخفاء الأرقام" : "إظهار الأرقام"}" style="display:inline-flex;align-items:center;gap:3px;width:auto;margin:0;padding:1px 8px;line-height:1.5;font-size:11px;border-radius:12px;font-family:inherit;white-space:nowrap;flex:none;border:1.5px solid #075bb5;${showLbl ? "background:#075bb5;color:#fff;" : "background:#fff;color:#075bb5;"}">🔢 ${showLbl ? "إخفاء الأرقام" : "عرض الأرقام"}</button>`;
     return `<div style="margin-bottom:4px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 10px;padding:2px 0;">${legend}${lblBtn}</div>
         <div style="overflow-x:auto;direction:ltr;border:1px solid #eee;border-radius:8px;"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block;">${g}</svg></div>`;
 }
@@ -4625,7 +4645,7 @@ async function safeUploadTest(inputId, label) {
                     if (!row["مبلغ الرحلات"] && row["المبلغ"]) row["مبلغ الرحلات"] = row["المبلغ"];
                     if (!row["كود الحافلة"] && (row["Bus Trip Code"] || row["كود"])) row["كود الحافلة"] = row["Bus Trip Code"] || row["كود"];
                     if (row["الخصومات"] === undefined || row["الخصومات"] === "") {
-                        let ded = row["خصومات"] || row["الخصم"] || row["خصم"] || row["deductions"] || row["Deduction"] || row["Deductions"] || "";
+                        let ded = row["الخصومات والاسترداد"] || row["الخصومات و الاسترداد"] || row["خصومات"] || row["الخصم"] || row["خصم"] || row["deductions"] || row["Deduction"] || row["Deductions"] || "";
                         if (ded !== undefined && ded !== null && String(ded).trim() !== "") row["الخصومات"] = ded;
                     }
                     // توحيد عمود نوع الخدمة (مثل السيارات) — عامل ربط مع فلتر الخدمة
@@ -5317,10 +5337,11 @@ function hasGateValue(row) { return getGateValue(row) !== ""; }
 function attendanceStatsHTML(elec, manual) {
     let tot = elec + manual;
     let pct = tot ? Math.round((elec / tot) * 100) : 0;
+    let pctM = tot ? 100 - pct : 0;
     // عرض مدمج ومتوسط مناسب للموبايل: العدد + النسبة بجانب بعض
     return `<div style="display:flex; justify-content:center; align-items:center; gap:10px; flex-wrap:wrap; width:100%; margin-top:2px; text-align:center;">
         <span style="color:#075bb5; font-size:11px; white-space:nowrap;">⚡ إلكتروني <b dir="ltr">${elec}</b> <span dir="ltr" style="color:#155724;">(${pct}%)</span></span>
-        <span style="color:#dc3545; font-size:11px; white-space:nowrap;">✍️ يدوي <b dir="ltr">${manual}</b></span>
+        <span style="color:#dc3545; font-size:11px; white-space:nowrap;">✍️ يدوي <b dir="ltr">${manual}</b> <span dir="ltr" style="color:#155724;">(${pctM}%)</span></span>
     </div>`;
 }
 
@@ -5444,7 +5465,7 @@ function styleExcelSheet(ws, dataRows, wb) {
                 } else {
                     let isEven = R % 2 === 0;
                     let headerTitle = colHeaderTitles[C] || "";
-                    let isDeduction = headerTitle.includes("خصم") || headerTitle.includes("الخصومات");
+                    let isDeduction = headerTitle.includes("خصم") || headerTitle.includes("الخصومات") || headerTitle.includes("الاسترداد");
                     let isTripStatusCol = headerTitle === "حالة الرحلة" || headerTitle === "الحالة";
                     let statusVal = isTripStatusCol ? String(cell.v || "").trim() : "";
                     let isSuccessTrip = isTripStatusCol && (statusVal === "رحلة ناجحة" || statusVal.indexOf("ناجح") >= 0);
@@ -5453,7 +5474,8 @@ function styleExcelSheet(ws, dataRows, wb) {
                     let fontColor = "1A202C";
                     let fillColor = isEven ? "F4F7FB" : "FFFFFF";
                     if (isDeduction && cell.v && cell.v !== "0" && cell.v !== 0 && String(cell.v).trim() !== "") {
-                        fontColor = "C53030";
+                        let _dn = (typeof cell.v === "number") ? cell.v : (typeof parseDuesMoney === "function" ? parseDuesMoney(cell.v) : parseFloat(cell.v));
+                        fontColor = (_dn > 0) ? "2F855A" : "C53030";
                     }
                     // تلوين خلية حالة الرحلة: أخضر للناجحة (خط أسود) وأحمر للفاشلة
                     if (isSuccessTrip) {
@@ -5573,11 +5595,11 @@ function pickExportRow(src, orderedKeys, aliases) {
             try { val = onlyDate(val) || val; } catch (e) {}
         }
         // مبالغ بدون كسور ظاهرة عند التصدير للمستحقات
-        if (key === "مبلغ الرحلات" || key === "الخصومات" || key === "اجر الرحلة" || key === "الاجر اليومى") {
+        if (key === "مبلغ الرحلات" || key === "الخصومات والاسترداد" || key === "اجر الرحلة" || key === "الاجر اليومى") {
             if (val !== "" && typeof parseDuesMoney === "function") {
                 let n = parseDuesMoney(val);
-                if (key === "الخصومات" && n !== 0) val = n; // قد تكون سالبة في المصدر
-                else if (key !== "الخصومات") val = Math.abs(n) || n;
+                if (key === "الخصومات والاسترداد" && n !== 0) val = n; // قد تكون سالبة في المصدر
+                else if (key !== "الخصومات والاسترداد") val = Math.abs(n) || n;
             }
         }
         row[key] = val;
@@ -5627,14 +5649,14 @@ async function exportSupplierDataToExcel() {
             "نوع الخدمة": ["الخدمة"]
         };
 
-        const DUES_COLS = ["كود الحافلة","رقم اللوحة","وصف الخط","الفترة","الفرع","نوع الخدمة","مبلغ الرحلات","عدد الرحلات","الخصومات","السبب (ملاحظات)","وصف الحافلة"];
+        const DUES_COLS = ["كود الحافلة","رقم اللوحة","وصف الخط","الفترة","الفرع","نوع الخدمة","مبلغ الرحلات","عدد الرحلات","الخصومات والاسترداد","السبب (ملاحظات)","وصف الحافلة"];
         const DUES_ALIASES = {
             "كود الحافلة": ["كود","Bus Trip Code","كود الرحلة"],
             "الفترة": ["الفتره","فترة"],
             "نوع الخدمة": ["الخدمة","serviceType","Service Type","نوع الخدمه"],
             "مبلغ الرحلات": ["المبلغ"],
             "عدد الرحلات": ["عدد الأيام","عدد الايام"],
-            "الخصومات": ["خصومات","الخصم","خصم"],
+            "الخصومات والاسترداد": ["الخصومات","خصومات","الخصم","خصم"],
             "السبب (ملاحظات)": ["ملاحظات","ملاحظة","السبب","سبب"]
         };
 
@@ -5766,14 +5788,14 @@ async function exportAdminDataToExcel() {
                 "اجر الرحلة": ["الأجر","الاجر","أجر الرحلة"],
                 "نوع الخدمة": ["الخدمة"]
             };
-            const DUES_COLS = ["كود الحافلة","رقم اللوحة","وصف الخط","الفترة","الفرع","نوع الخدمة","مبلغ الرحلات","عدد الرحلات","الخصومات","السبب (ملاحظات)","وصف الحافلة","اسم المورد","رقم المورد"];
+            const DUES_COLS = ["كود الحافلة","رقم اللوحة","وصف الخط","الفترة","الفرع","نوع الخدمة","مبلغ الرحلات","عدد الرحلات","الخصومات والاسترداد","السبب (ملاحظات)","وصف الحافلة","اسم المورد","رقم المورد"];
             const DUES_ALIASES = {
                 "كود الحافلة": ["كود","Bus Trip Code","كود الرحلة"],
                 "الفترة": ["الفتره","فترة","period"],
                 "نوع الخدمة": ["الخدمة","serviceType","Service Type","نوع الخدمه"],
                 "مبلغ الرحلات": ["المبلغ"],
                 "عدد الرحلات": ["عدد الأيام","عدد الايام"],
-                "الخصومات": ["خصومات","الخصم","خصم"],
+                "الخصومات والاسترداد": ["الخصومات","خصومات","الخصم","خصم"],
                 "السبب (ملاحظات)": ["ملاحظات","ملاحظة","السبب","سبب"],
                 "الفرع": ["فرع","branch"]
             };
@@ -6554,7 +6576,7 @@ function selectMsgSupplier(sap, name) {
                 <div class="upload-acc-body">
                     <div class="upload-cols-hint" style="color:#155724; border-color:#8fd19e; background:#e8f5e9;">
                         📌 <b>الأعمدة المطلوبة:</b>
-                        <code>اسم المورد</code> | <code>رقم المورد</code> | <code>الفترة</code> | <code>الفرع</code> | <code>نوع الخدمة</code> | <code>مبلغ الرحلات</code> | <code>الخصومات</code> | <code>كود الحافلة</code> | <code>رقم اللوحة</code> | <code>وصف الخط</code> | <code>وصف الحافلة</code> | <code>عدد الرحلات</code> | <code>السبب (ملاحظات)</code>
+                        <code>اسم المورد</code> | <code>رقم المورد</code> | <code>الفترة</code> | <code>الفرع</code> | <code>نوع الخدمة</code> | <code>مبلغ الرحلات</code> | <code>الخصومات والاسترداد</code> | <code>كود الحافلة</code> | <code>رقم اللوحة</code> | <code>وصف الخط</code> | <code>وصف الحافلة</code> | <code>عدد الرحلات</code> | <code>السبب (ملاحظات)</code>
                         <br><span style="font-size:11px;color:#0f6674;">🔗 عمود <b>نوع الخدمة</b> بنفس قيم السيارات (مثل: خطوط فرعية / إيجار). إن تُرك فارغاً يُستنتج تلقائياً من كود/لوحة السيارة في ملف الأسطول.</span>
                     </div>
                     <div class="upload-acc-actions">
@@ -8940,7 +8962,7 @@ async function _loadSupplierDataImpl(){
    });
 
    // 2) افتراضي إيجار مرة واحدة فقط — لا يُفرض بعد اختيار «كل الخدمات»
-   if (!activeServiceType && serviceTypeSet.size > 1 && !window.__serviceTypePreferAll && !window.__serviceTypeUserSet) {
+   if (false && !activeServiceType && serviceTypeSet.size > 1 && !window.__serviceTypePreferAll && !window.__serviceTypeUserSet) { // الافتراضي: كل الخدمات
        let rentalHit = Array.from(serviceTypeSet).find(function(s) {
            return /إيجار|ايجار|ايجأر|تأجير|تاجير|rental/i.test(String(s || ""));
        });
@@ -9048,15 +9070,23 @@ async function _loadSupplierDataImpl(){
    } else if(branchesArr.length === 1) { branchHtml = `الفرع: ${branchesArr[0]}`; } 
    else { branchHtml = "الفرع: غير محدد"; }
    document.getElementById("showBranchContainer").innerHTML = branchHtml;
+   if (window.__branchDropOpen) { let _bd = document.getElementById("branchMultiDrop"); if (_bd) _bd.classList.add("open"); }
 
    let servicesArr = Array.from(serviceTypeSet).filter(Boolean);
    currentSupplierServiceTypes = serviceTypeSet; 
    let serviceHtml = "";
    if(servicesArr.length > 1) {
-       serviceHtml = `الخدمة: <select id="serviceSelector" onchange="changeServiceType(this.value)">
-           <option value="">كل الخدمات</option>
-           ${servicesArr.map(s => `<option value="${s}" ${s===activeServiceType?'selected':''}>${s}</option>`).join('')}
-       </select>`;
+       let _svcBtn = activeServiceType ? activeServiceType : "كل الخدمات";
+       let _svcItem = function(val, label) {
+           let sel = (val === (activeServiceType || "")) ? " checked" : "";
+           return '<label><input type="checkbox" class="svc-cb" value="'+sanitizeHTML(val)+'"'+sel+' onchange="onServiceRadioChange(this.value)"> '+sanitizeHTML(label)+'</label>';
+       };
+       serviceHtml = '<div class="branch-multi-wrap" id="serviceMultiWrap">'
+         + '<button type="button" class="branch-multi-btn" id="serviceMultiBtn" onclick="toggleServiceDropdown(event)">الخدمة: '+sanitizeHTML(_svcBtn)+' ▾</button>'
+         + '<div class="branch-multi-drop" id="serviceMultiDrop">'
+         + _svcItem("", "كل الخدمات")
+         + servicesArr.map(function(sv) { return _svcItem(sv, sv); }).join("")
+         + '</div></div>';
    } else if(servicesArr.length === 1) { 
        serviceHtml = `الخدمة: ${servicesArr[0]}`; 
    } else { 
@@ -9181,13 +9211,14 @@ async function _loadSupplierDataImpl(){
        let dedEl = document.getElementById("numDuesDeduction");
        if (dedEl) {
            dedEl.style.display = "block";
-           dedEl.style.color = "#dc3545";
+           let _dv = latestPeriodDeduction || 0;
+           dedEl.style.color = _dv > 0 ? "#28a745" : "#dc3545";
            dedEl.style.fontSize = "11px";
            dedEl.style.fontWeight = "bold";
            dedEl.style.marginTop = "3px";
-           let dedAbs = Math.abs(latestPeriodDeduction || 0);
+           let dedAbs = Math.abs(_dv);
            let dedTxt = (typeof formatMoneyInt === "function" ? formatMoneyInt(dedAbs) : dedAbs.toLocaleString("en-US"));
-           dedEl.innerHTML = "خصومات: " + dedTxt + " ج";
+           dedEl.innerHTML = (_dv > 0 ? "استرداد: " : "خصومات: ") + dedTxt + " ج";
            dedEl.style.opacity = dedAbs ? "1" : "0.55";
        }
        let dueMonthLabelEl = document.getElementById("dueMonthLabel");
@@ -9624,7 +9655,8 @@ function formatMoneyInt(n) {
 /** قراءة الخصومات من صف المستحقات */
 function getDuesDeduction(d) {
     if (!d) return 0;
-    let raw = d["الخصومات"];
+    let raw = d["الخصومات والاسترداد"];
+    if (raw === undefined || raw === null || String(raw).trim() === "") raw = d["الخصومات"];
     if (raw === undefined || raw === null || String(raw).trim() === "") raw = d["خصومات"];
     if (raw === undefined || raw === null || String(raw).trim() === "") raw = d["الخصم"];
     if (raw === undefined || raw === null || String(raw).trim() === "") raw = d["خصم"];
@@ -9648,7 +9680,7 @@ function getDuesExtraRowsHtml(d) {
     let skip = new Set([
         "fileId", "fileName", "uploadedAt", "id", "note", "noteUpdatedAt", "sortDate",
         "_formattedPeriod", "_periodSortKey", "_duesBranch",
-        "مبلغ الرحلات", "المبلغ", "الخصومات", "خصومات", "الخصم", "خصم",
+        "مبلغ الرحلات", "المبلغ", "الخصومات", "الخصومات والاسترداد", "خصومات", "الخصم", "خصم",
         "كود الحافلة", "كود", "Bus Trip Code", "كود الرحلة"
     ]);
     let prefer = ["عدد الرحلات", "عدد الأيام", "عدد الايام", "أيام", "ايام", "السبب (ملاحظات)", "ملاحظات", "ملاحظة", "السبب", "وصف الخط", "الوصف", "وصف الحافلة", "وصف", "رقم اللوحة", "اسم الخط", "الخط", "نوع الخدمة", "الخدمة", "اسم المورد", "رقم المورد", "الفترة", "الفرع"];
@@ -9900,10 +9932,10 @@ function buildDuesPeriodUI(selectedPeriod, selectedBranch) {
     detailRows.sort((a, b) => {
         // عند ترتيب الخصم: صفوف الخصم دائماً في الأعلى، وبدون خصم في الأسفل
         if (sortKey === "deduction") {
-            let da = Math.abs(a.deduction || 0);
-            let db = Math.abs(b.deduction || 0);
-            let ha = da > 0 ? 1 : 0;
-            let hb = db > 0 ? 1 : 0;
+            let da = a.deduction || 0;
+            let db = b.deduction || 0;
+            let ha = da !== 0 ? 1 : 0;
+            let hb = db !== 0 ? 1 : 0;
             if (ha !== hb) return hb - ha; // من له خصم أولاً
             if (da !== db) return (da - db) * dirMul; // ضمن الخصم: تصاعدي/تنازلي
             return (b.amount || 0) - (a.amount || 0);
@@ -9945,23 +9977,25 @@ function buildDuesPeriodUI(selectedPeriod, selectedBranch) {
             if (r.plate) {
                 extra += `<div style="font-size:11px; color:#888;">اللوحة: ${sanitizeHTML(r.plate)}</div>`;
             }
-            let dedNum = Math.abs(r.deduction || 0);
+            let dedSigned = r.deduction || 0;
+            let dedNum = Math.abs(dedSigned);
             let dedStr = dedNum.toLocaleString("en-US");
             let amtStr = r.amount.toLocaleString("en-US");
-            let hasDed = dedNum > 0;
+            let hasDed = dedSigned < 0;
+            let hasRef = dedSigned > 0;
             // الخصم يظهر فقط إذا كان أكبر من صفر — بجوار الكود ثم المستحق
             let dedBadge = hasDed
                 ? `<span class="dues-money-box dues-money-ded">خصم: ${dedStr} ج</span>`
-                : "";
+                : (hasRef ? `<span class="dues-money-box dues-money-ok">استرداد: ${dedStr} ج</span>` : "");
             let amtBadge = `<span class="dues-money-box dues-money-ok">مستحق: ${amtStr} ج</span>`;
             let detailBody = typeof getDuesExtraRowsHtml === "function" ? getDuesExtraRowsHtml(r.row) : "";
-            let rowClass = hasDed ? "detail-card dues-row-has-deduction" : "detail-card";
-            let borderCol = hasDed ? "#dc3545" : "#075bb5";
+            let rowClass = hasDed ? "detail-card dues-row-has-deduction" : (hasRef ? "detail-card dues-row-has-refund" : "detail-card");
+            let borderCol = hasDed ? "#dc3545" : (hasRef ? "#28a745" : "#075bb5");
             rowsHtml += `
             <details class="${rowClass}" style="margin:6px 0; border-right:4px solid ${borderCol}; padding:0;">
                 <summary style="padding:12px 14px; list-style:none; cursor:pointer;">
                     <div class="dues-row-main">
-                        <span style="background:${hasDed ? '#dc3545' : '#075bb5'}; color:#fff; min-width:26px; height:26px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px; font-weight:bold; flex-shrink:0;">${idx + 1}</span>
+                        <span style="background:${hasDed ? '#dc3545' : (hasRef ? '#28a745' : '#075bb5')}; color:#fff; min-width:26px; height:26px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:11px; font-weight:bold; flex-shrink:0;">${idx + 1}</span>
                         <div class="dues-row-code">
                             <div style="font-size:14px; font-weight:bold; color:#075bb5;">🏷️ ${sanitizeHTML(r.code)}</div>
                             ${extra}
@@ -9985,14 +10019,15 @@ function buildDuesPeriodUI(selectedPeriod, selectedBranch) {
     else metaBits.push("كل الفترات");
     metaBits.push("عدد الأكواد: " + detailRows.length);
     let totalDedAbs = Math.abs(totalDeduction || 0);
-    let codesWithDed = detailRows.filter(r => Math.abs(r.deduction || 0) > 0).length;
-    let dedLabel = "الخصومات: " + totalDedAbs.toLocaleString("en-US") + " ج";
+    let dedIsRefund = (totalDeduction || 0) > 0;
+    let codesWithDed = detailRows.filter(r => (r.deduction || 0) !== 0).length;
+    let dedLabel = (dedIsRefund ? "الاسترداد: " : "الخصومات: ") + totalDedAbs.toLocaleString("en-US") + " ج";
     if (codesWithDed > 0) dedLabel += " لعدد " + codesWithDed + " كود";
     let summaryBar = `
     <div class="dues-summary-bar" style="display:flex; flex-direction:column; align-items:stretch; gap:8px;">
         <div class="dues-summary-meta" style="text-align:center; font-size:11px; color:#555; line-height:1.45; white-space:normal; word-break:break-word;">${metaBits.join(" · ")}</div>
         <div style="display:flex; flex-direction:column; gap:6px; align-items:center;">
-            <span class="dues-pill dues-pill-ded" style="background:#dc3545;color:#fff;border:1px solid #c82333;padding:5px 12px;border-radius:8px;font-weight:bold;text-align:center;">${dedLabel}</span>
+            <span class="dues-pill ${dedIsRefund ? 'dues-pill-ok' : 'dues-pill-ded'}" style="${dedIsRefund ? 'background:#d4edda;color:#155724;border:1px solid #28a745;' : 'background:#dc3545;color:#fff;border:1px solid #c82333;'}padding:5px 12px;border-radius:8px;font-weight:bold;text-align:center;">${dedLabel}</span>
             <span class="dues-pill dues-pill-ok" style="background:#d4edda;color:#155724;border:1px solid #28a745;padding:5px 12px;border-radius:8px;font-weight:bold;text-align:center;">المستحقات: ${totalAmount.toLocaleString("en-US")} ج</span>
         </div>
     </div>`;
@@ -10037,13 +10072,14 @@ function refreshDuesCardDisplay() {
         let dedEl = document.getElementById("numDuesDeduction");
         if (dedEl) {
             dedEl.style.display = "block";
-            dedEl.style.color = "#dc3545";
+            let _dv = cur.deduction || 0;
+            dedEl.style.color = _dv > 0 ? "#28a745" : "#dc3545";
             dedEl.style.fontSize = "11px";
             dedEl.style.fontWeight = "bold";
             dedEl.style.marginTop = "3px";
-            let dedAbs = Math.abs(cur.deduction || 0);
+            let dedAbs = Math.abs(_dv);
             let dedTxt = (typeof formatMoneyInt === "function" ? formatMoneyInt(dedAbs) : dedAbs.toLocaleString("en-US"));
-            dedEl.innerHTML = "خصومات: " + dedTxt + " ج";
+            dedEl.innerHTML = (_dv > 0 ? "استرداد: " : "خصومات: ") + dedTxt + " ج";
             dedEl.style.opacity = dedAbs ? "1" : "0.55";
         }
         let dueMonthLabelEl = document.getElementById("dueMonthLabel");
@@ -10426,7 +10462,9 @@ function loadMoreRecords() {
             let identifierStr = codeStr ? `كود: ${codeStr}` : `بدون كود`;
             let moneyIconHtml = `<div style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; background:#d4edda; border-radius:8px; margin:0 5px; vertical-align: middle;"><svg viewBox="0 0 24 24" width="20" height="20" fill="#28a745"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1.41 16.09V20h-2.67v-1.93c-1.71-.36-3.16-1.46-3.27-3.4h1.96c.1 1.05.82 1.87 2.65 1.87 1.96 0 2.4-.98 2.4-1.59 0-.83-.44-1.61-2.67-2.14-2.48-.6-4.18-1.62-4.18-3.67 0-1.72 1.39-2.84 3.11-3.21V4h2.67v1.95c1.86.45 2.79 1.86 2.85 3.39H14.3c-.05-1.11-.64-1.87-2.22-1.87-1.5 0-2.4.68-2.4 1.64 0 .84.65 1.39 2.67 1.91s4.18 1.39 4.18 3.91c-.01 1.83-1.38 2.83-3.12 3.16z"/></svg></div>`;
             let prominentAmount = `<span style="font-size: 14px; font-weight: bold; color: #155724; background: #c3e6cb; padding: 2px 8px; border-radius: 6px; border: 1px solid #b1dfbb; margin: 0 4px;">${amount} ج</span>`;
-            let dedBadge = `<span style="font-size: 13px; font-weight: bold; color: #fff; background: #dc3545; padding: 2px 8px; border-radius: 6px; border: 1px solid #c82333; margin: 0 4px;">خصم: ${dedStr} ج</span>`;
+            let dedBadge = dedNum === 0 ? "" : (dedNum > 0
+                ? `<span style="font-size: 13px; font-weight: bold; color: #155724; background: #d4edda; padding: 2px 8px; border-radius: 6px; border: 1px solid #28a745; margin: 0 4px;">استرداد: ${dedNum.toLocaleString("en-US")} ج</span>`
+                : `<span style="font-size: 13px; font-weight: bold; color: #fff; background: #dc3545; padding: 2px 8px; border-radius: 6px; border: 1px solid #c82333; margin: 0 4px;">خصم: ${Math.abs(dedNum).toLocaleString("en-US")} ج</span>`);
             let regularPlate = `<span style="color:#075bb5; font-size:13px; margin:0 5px; font-weight:bold;">${identifierStr}</span>`;
             mainInfo = `<div style="display:flex; align-items:center; flex-wrap:wrap;">${serialBadge} ${moneyIconHtml} ${regularPlate} ${dedBadge} ${prominentAmount} ${deskInfo}</div> <div style="margin-right:auto;">${rightSideContainer}</div>`;
 
@@ -11285,7 +11323,7 @@ function downloadExcelTemplate(type) {
         sample = ["اسم المورد مثال", "أ ب ج 1234", "BUS001", "2026-09-01", "2026-09-01 07:00", "صباحي", "رحلة ناجحة", "خط المعادي", "القاهرة", "نقل موظفين"];
         fileName = "قالب_الرحلات.xlsx";
     } else if (type === "dues") {
-        headers = ["اسم المورد", "رقم المورد", "الفترة", "الفرع", "نوع الخدمة", "مبلغ الرحلات", "الخصومات", "كود الحافلة", "رقم اللوحة", "وصف الخط", "وصف الحافلة", "عدد الرحلات", "السبب (ملاحظات)"];
+        headers = ["اسم المورد", "رقم المورد", "الفترة", "الفرع", "نوع الخدمة", "مبلغ الرحلات", "الخصومات والاسترداد", "كود الحافلة", "رقم اللوحة", "وصف الخط", "وصف الحافلة", "عدد الرحلات", "السبب (ملاحظات)"];
         sample = ["اسم المورد مثال", "12345", "2026-09", "قويسنا", "خطوط فرعية", "1500", "200", "TRIP001", "أ ب ج 1234", "قويسنا - بركة السبع", "أتوبيس 50 راكب", "30", "تلف الملصق"];
         fileName = "قالب_المستحقات.xlsx";
     } else if (type === "suppliers") {
