@@ -2669,6 +2669,7 @@ function computeDuesAnalysisData() {
         if (currentRole === "supplier" && sap !== normalizeValue(window.__activeSap || "")) return;
         const amt = parseDuesMoney(d["مبلغ الرحلات"] || d["المبلغ"] || 0);
         const dv = getDuesDeduction(d);
+        const trp = parseFloat(String(d["عدد الرحلات"] || d["عدد الأيام"] || d["عدد الايام"] || 0).replace(/,/g, "")) || 0;
         const ded = dv < 0 ? -dv : 0, ref = dv > 0 ? dv : 0;
         let gKey = sap, gName = null, gLine = "", gBranch = getDuesBranch(d) || "", gPlate = "";
         if (mode === "code") {
@@ -2683,11 +2684,11 @@ function computeDuesAnalysisData() {
             gPlate = plateRaw || (info && info.plate) || "";
         }
         let s = grp.get(gKey);
-        if (!s) { s = { sap: sap, name: gName !== null ? gName : _anaSupName(sap, d), line: gLine, branch: gBranch, plate: gPlate, amount: 0, ded: 0, ref: 0 }; grp.set(gKey, s); }
-        s.amount += amt; s.ded += ded; s.ref += ref;
+        if (!s) { s = { sap: sap, name: gName !== null ? gName : _anaSupName(sap, d), line: gLine, branch: gBranch, plate: gPlate, amount: 0, ded: 0, ref: 0, trips: 0 }; grp.set(gKey, s); }
+        s.amount += amt; s.ded += ded; s.ref += ref; s.trips += trp;
         let p = per.get(pLabel);
-        if (!p) { p = { period: pLabel, sortKey: parseDuesPeriodSortKey(getRawDuesPeriod(d) || pLabel), amount: 0, ded: 0, ref: 0 }; per.set(pLabel, p); }
-        p.amount += amt; p.ded += ded; p.ref += ref;
+        if (!p) { p = { period: pLabel, sortKey: parseDuesPeriodSortKey(getRawDuesPeriod(d) || pLabel), amount: 0, ded: 0, ref: 0, trips: 0 }; per.set(pLabel, p); }
+        p.amount += amt; p.ded += ded; p.ref += ref; p.trips += trp;
         tot.amount += amt; tot.ded += ded; tot.ref += ref; tot.rows++;
         if (ded) tot.dedN++; if (ref) tot.refN++;
     });
@@ -2727,9 +2728,9 @@ function renderAnalysisDues(body) {
     const pMax = Math.max(1, ...A.periods.map(p => p.amount));
     const perRows = A.periods.map(p => `<tr style="border-bottom:1px solid #eee;"><td style="padding:5px;white-space:nowrap;">${sanitizeHTML(p.period)}</td>
         <td style="padding:5px;min-width:90px;" dir="ltr"><div style="height:10px;background:#e4e8ee;border-radius:5px;overflow:hidden;"><div style="height:100%;width:${Math.round(p.amount / pMax * 100)}%;background:#28a745;"></div></div></td>
-        <td style="padding:5px;color:#28a745;font-weight:bold;">${fmt(p.amount)}</td><td style="padding:5px;color:#dc3545;font-weight:bold;">${fmt(p.ded)}</td><td style="padding:5px;color:#2e9e5b;font-weight:bold;">${fmt(p.ref)}</td></tr>`).join("");
+        <td style="padding:5px;color:#075bb5;font-weight:bold;">${fmt(p.trips)}</td><td style="padding:5px;color:#28a745;font-weight:bold;">${fmt(p.amount)}</td><td style="padding:5px;color:#dc3545;font-weight:bold;">${fmt(p.ded)}</td><td style="padding:5px;color:#2e9e5b;font-weight:bold;">${fmt(p.ref)}</td></tr>`).join("");
     const t = window.__anaDTbl || { key: "amount", dir: "desc" };
-    const val = { name: s => s.name, line: s => s.line || "", branch: s => s.branch || "", amount: s => s.amount, ded: s => s.ded, ref: s => s.ref };
+    const val = { name: s => s.name, line: s => s.line || "", branch: s => s.branch || "", amount: s => s.amount, trips: s => s.trips, ded: s => s.ded, ref: s => s.ref };
     let tbl = A.sup.filter(s => !q || robustNormalize(s.name + " " + s.sap + " " + (s.line || "") + " " + (s.branch || "") + " " + (s.plate || "")).includes(q));
     const f = val[t.key] || val.amount, m = t.dir === "asc" ? 1 : -1;
     tbl.sort((a, b) => { let x = f(a), y = f(b); return (typeof x === "string" ? x.localeCompare(y, "ar") : x - y) * m; });
@@ -2738,7 +2739,7 @@ function renderAnalysisDues(body) {
         ${isCode
             ? `<td style="padding:5px;text-align:right;font-weight:bold;">${sanitizeHTML(s.name)}${s.plate && s.plate !== s.name ? `<br><span style="color:#888;font-size:11px;font-weight:normal;">${sanitizeHTML(s.plate)}</span>` : ""}</td><td style="padding:5px;text-align:right;min-width:110px;">${sanitizeHTML(s.line || "—")}</td><td style="padding:5px;white-space:nowrap;">${sanitizeHTML(s.branch || "—")}</td>`
             : `<td style="padding:5px;text-align:right;">${sanitizeHTML(s.name)}<br><span style="color:#888;font-size:11px;">${sanitizeHTML(s.sap)}</span></td>`}
-        <td style="padding:5px;color:#28a745;font-weight:bold;">${fmt(s.amount)}</td><td style="padding:5px;color:#dc3545;font-weight:bold;">${fmt(s.ded)}</td><td style="padding:5px;color:#2e9e5b;font-weight:bold;">${fmt(s.ref)}</td></tr>`).join("");
+        <td style="padding:5px;font-weight:bold;color:#075bb5;">${fmt(s.trips)}</td><td style="padding:5px;color:#28a745;font-weight:bold;">${fmt(s.amount)}</td><td style="padding:5px;color:#dc3545;font-weight:bold;">${fmt(s.ded)}</td><td style="padding:5px;color:#2e9e5b;font-weight:bold;">${fmt(s.ref)}</td></tr>`).join("");
     const opt = (v, tx) => `<option value="${v}" ${sortKey === v ? "selected" : ""}>${tx}</option>`;
     body.innerHTML = `${tiles}
         <h4 style="margin:6px 0;">🏢 المستحقات لكل ${unitWord} (أعلى 15)</h4>
@@ -2748,12 +2749,12 @@ function renderAnalysisDues(body) {
         ${bars || "<p style='font-size:12px;color:#888;'>لا توجد بيانات.</p>"}
         <h4 style="margin:14px 0 6px;">📅 المستحقات حسب الفترة</h4>
         <div style="overflow-x:auto;border:1px solid #eee;border-radius:8px;"><table style="width:100%;border-collapse:collapse;font-size:12px;text-align:center;">
-            <thead style="background:#075bb5;color:#fff;"><tr><th style="padding:6px;">الفترة</th><th></th><th style="padding:6px;">المستحقات</th><th style="padding:6px;">الخصومات</th><th style="padding:6px;">الاسترداد</th></tr></thead><tbody>${perRows || "<tr><td colspan='5' style='padding:8px;color:#888;'>لا توجد بيانات.</td></tr>"}</tbody></table></div>
+            <thead style="background:#075bb5;color:#fff;"><tr><th style="padding:6px;">الفترة</th><th></th><th style="padding:6px;">الرحلات</th><th style="padding:6px;">المستحقات</th><th style="padding:6px;">الخصومات</th><th style="padding:6px;">الاسترداد</th></tr></thead><tbody>${perRows || "<tr><td colspan='6' style='padding:8px;color:#888;'>لا توجد بيانات.</td></tr>"}</tbody></table></div>
         <h4 style="margin:14px 0 6px;">📋 تفصيل ${isCode ? "الأكواد" : "الموردين"} (${tbl.length})</h4>
         <input type="text" id="anaQ" placeholder="${isCode ? "🔍 بحث بالكود أو الخط أو الفرع أو اللوحة" : "🔍 بحث باسم/رقم المورد"}" value="${sanitizeHTML(window.__anaQuery || "")}" oninput="window.__anaQuery=this.value;clearTimeout(window.__anaT);window.__anaT=setTimeout(function(){renderAnalysisView();var e=document.getElementById('anaQ');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},350);" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;margin-bottom:6px;">
         <div style="overflow-x:auto;max-height:380px;overflow-y:auto;border:1px solid #eee;border-radius:8px;">
         <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:center;">
-            <thead style="position:sticky;top:0;background:#075bb5;color:#fff;"><tr><th style="padding:6px;">#</th>${isCode ? th("name", "الكود") + th("line", "وصف الخط") + th("branch", "الفرع") : th("name", "المورد")}${th("amount", "المستحقات")}${th("ded", "الخصومات")}${th("ref", "الاسترداد")}</tr></thead>
+            <thead style="position:sticky;top:0;background:#075bb5;color:#fff;"><tr><th style="padding:6px;">#</th>${isCode ? th("name", "الكود") + th("line", "وصف الخط") + th("branch", "الفرع") : th("name", "المورد")}${th("trips", "عدد الرحلات")}${th("amount", "المستحقات")}${th("ded", "الخصومات")}${th("ref", "الاسترداد")}</tr></thead>
             <tbody>${rows}</tbody></table></div>`;
 }
 
