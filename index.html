@@ -1276,7 +1276,22 @@ function canScheduleReply() {
 function canAccessSchedule() {
     if (currentRole === "super_admin") return true;
     if (currentRole !== "admin" || !adminPermissions) return false;
+    // مشاهدة فقط: يحق له فتح الجدولة للاطلاع دون رفع/رد
+    if (adminPermissions.readonly === true) return true;
     return adminPermissions.scheduleUpload === true || adminPermissions.scheduleReply === true;
+}
+/** هل يوجد تبويب داخل لوحة الإدارة يحتاج إظهار زر «لوحة الإدارة»؟
+ *  الرسائل والتواصل والجدولة لها أيقونات خارجية — لا تُحسب وحدها لفتح اللوحة.
+ */
+function hasAdminPanelAccess() {
+    if (currentRole === "super_admin") return true;
+    if (currentRole !== "admin" || !adminPermissions) return false;
+    if (adminPermissions.data || adminPermissions.suppliers || adminPermissions.reports) return true;
+    if (adminPermissions.audit || adminPermissions.wipe) return true;
+    if (typeof canManageBranches === "function" && canManageBranches()) return true;
+    // تبويب الرسائل داخل اللوحة (إرسال) — مع مشاهدة فقط يكفي الأيقونة الخارجية
+    if (adminPermissions.msgs && adminPermissions.readonly !== true) return true;
+    return false;
 }
 function canDeletePasswordRequests() {
     if (currentRole === "super_admin") return true;
@@ -6048,8 +6063,12 @@ function applyAdminPermissionsUI() {
             document.getElementById("adminNotificationBtn").classList.add("hide");
         }
         
-        if(adminPermissions.msgs) {
-            document.getElementById("btn-tab-msgs").classList.remove("hide");
+        // الرسائل: صلاحية msgs أو مشاهدة فقط → أيقونة خارجية للاطلاع
+        let _viewOnly = !!(adminPermissions && adminPermissions.readonly);
+        if(adminPermissions.msgs || _viewOnly) {
+            // تبويب الإرسال داخل اللوحة فقط إن وُجدت صلاحية msgs وليس مشاهدة فقط
+            if (adminPermissions.msgs && !_viewOnly) document.getElementById("btn-tab-msgs").classList.remove("hide");
+            else document.getElementById("btn-tab-msgs").classList.add("hide");
             document.getElementById("msgIconWrap").classList.remove("hide");
         } else {
             document.getElementById("btn-tab-msgs").classList.add("hide");
@@ -6059,6 +6078,7 @@ function applyAdminPermissionsUI() {
         if(adminPermissions.reports) document.getElementById("btn-tab-reports").classList.remove("hide");
         else document.getElementById("btn-tab-reports").classList.add("hide");
         
+        // تبويب الشكاوى داخل اللوحة مخفي بالـ CSS؛ الأيقونة الخارجية تُدار في syncAdminComplaintBtn
         if(adminPermissions.complaints) document.getElementById("btn-tab-complaints").classList.remove("hide");
         else document.getElementById("btn-tab-complaints").classList.add("hide");
 
@@ -6101,6 +6121,13 @@ function applyAdminPermissionsUI() {
         if (schBtn) {
             if (typeof canAccessSchedule === "function" && canAccessSchedule()) schBtn.classList.remove("hide");
             else schBtn.classList.add("hide");
+        }
+
+        // زر لوحة الإدارة: يُخفى إن لم توجد تبويبات تحتاج اللوحة (مشاهدة فقط + أيقونات خارجية)
+        let adminBtnEl = document.getElementById("adminBtn");
+        if (adminBtnEl) {
+            if (typeof hasAdminPanelAccess === "function" && hasAdminPanelAccess()) adminBtnEl.classList.remove("hide");
+            else adminBtnEl.classList.add("hide");
         }
     }
 }
@@ -6269,7 +6296,8 @@ if(data.exists){
 }catch(err){ console.error(err); }
 
 if(currentRole==="admin" || currentRole==="super_admin"){
- document.getElementById("adminBtn").classList.remove("hide");
+ if (typeof hasAdminPanelAccess === "function" && hasAdminPanelAccess()) document.getElementById("adminBtn").classList.remove("hide");
+ else document.getElementById("adminBtn").classList.add("hide");
  document.getElementById("adminDashFilter").classList.remove("hide");
  document.getElementById("showRole").innerHTML= currentRole==="super_admin" ? "الصلاحية: Super Admin" : "الصلاحية: Admin";
  document.getElementById("supplierExportBtn").classList.remove("hide");
@@ -6473,7 +6501,7 @@ function closeAdmin(){ history.back(); }
 function syncAdminComplaintBtn() {
     const b = document.getElementById("adminComplaintBtn");
     if (!b) return;
-    const ok = (currentRole === "super_admin") || (currentRole === "admin" && typeof adminPermissions !== "undefined" && adminPermissions && adminPermissions.complaints);
+    const ok = (currentRole === "super_admin") || (currentRole === "admin" && typeof adminPermissions !== "undefined" && adminPermissions && (adminPermissions.complaints || adminPermissions.readonly === true));
     if (ok) b.classList.remove("hide"); else b.classList.add("hide");
 }
 
@@ -6487,7 +6515,7 @@ function syncAdminCompOuterBadge(n) {
 
 /** فتح لوحة الإدارة مباشرة على قسم الشكاوى والمقترحات */
 function openAdminComplaints() {
-    if (currentRole !== "super_admin" && !(currentRole === "admin" && adminPermissions && adminPermissions.complaints)) return;
+    if (currentRole !== "super_admin" && !(currentRole === "admin" && adminPermissions && (adminPermissions.complaints || adminPermissions.readonly === true))) return;
     const panel = document.getElementById("adminPanel");
     if (panel.style.display !== "block") {
         panel.style.display = "block";
@@ -8213,6 +8241,7 @@ async function uploadBulkMessagesFile() {
 }
 async function deleteAdminMessage(msgId, event) {
     event.stopPropagation();
+    if (typeof canAdminWrite === "function" && !canAdminWrite()) { showAlert("🚫 حساب مشاهدة فقط — لا يمكن الحذف."); return; }
     if(!confirm("هل أنت متأكد من حذف هذه الرسالة من جميع أجهزة الموردين؟")) return;
     try {
         let doc = await db.collection("uploadedFiles").doc("GLOBAL_MESSAGES").get();
@@ -8501,7 +8530,7 @@ function openMessagesPanel() {
             let border = isRead ? "1px solid #eee" : "2px solid #ffc107";
             let dateStr = new Date(m.date).toLocaleDateString('ar-EG') + " - " + new Date(m.date).toLocaleTimeString('ar-EG', {hour:'numeric', minute:'numeric'});
             
-            let delBtn = isAdmin
+            let delBtn = (isAdmin && (typeof canAdminWrite !== "function" || canAdminWrite()))
                 ? `<button type="button" class="msg-del-btn" onclick="deleteAdminMessage('${m.id}', event)" title="حذف الرسالة">🗑️ حذف</button>`
                 : "";
             
@@ -8632,17 +8661,17 @@ function openAdminComplaintDetails(compId, skipHistory = false) {
         <h4 style="margin:0 0 10px 0; font-size:13px; color:#555;">سجل المحادثة والتفاصيل:</h4>
         ${threadHtml}
         
-        ${c.status !== 'closed' ? `
+        ${(c.status !== 'closed' && (typeof canAdminWrite !== "function" || canAdminWrite())) ? `
         <div id="reply_box_modal" style="background:#f3f6fb; padding:12px; border-radius:10px; border:1px solid #dbe2ef; margin-bottom:15px;">
             <h4 style="margin:0 0 8px 0; font-size:13px; color:#333;">إضافة رد جديد:</h4>
             <textarea id="reply_input_modal" placeholder="اكتب ردك بشكل واضح واحترافي هنا..." style="width:100%; height:80px; padding:10px; border:1px solid #007bff; border-radius:8px; font-family:tahoma; font-size:13px; resize:none;"></textarea>
             <div style="display:flex; gap:8px; margin-top:10px;">
                 <button onclick="submitReplyModal('${c.id}', event)" style="background:#28a745; color:#fff; border:none; padding:10px; border-radius:8px; cursor:pointer; font-weight:bold; font-size:13px; flex:1;">حفظ وإرسال الرد 💬</button>
             </div>
-        </div>` : ''}
+        </div>` : (c.status !== 'closed' ? `<div style="background:#fff8e1;padding:10px;border-radius:8px;margin-bottom:12px;font-size:12px;color:#856404;text-align:center;">👁 حساب مشاهدة فقط — يمكنك الاطلاع دون الرد أو الإغلاق</div>` : '')}
 
         <div style="display:flex; justify-content:space-between; gap:10px; border-top:1px dashed #ccc; padding-top:15px;">
-            ${c.status !== 'closed' ? `<button onclick="lockComplaintModal('${c.id}')" style="background:#6c757d; padding:10px 15px; font-size:12px; border-radius:8px; border:none; color:#fff; cursor:pointer; font-weight:bold;">إغلاق التذكرة نهائياً 🔒</button>` : '<span></span>'}
+            ${(c.status !== 'closed' && (typeof canAdminWrite !== "function" || canAdminWrite())) ? `<button onclick="lockComplaintModal('${c.id}')" style="background:#6c757d; padding:10px 15px; font-size:12px; border-radius:8px; border:none; color:#fff; cursor:pointer; font-weight:bold;">إغلاق التذكرة نهائياً 🔒</button>` : '<span></span>'}
             <button onclick="closeAdminComplaintModal()" style="background:#dc3545; padding:10px 20px; font-size:12px; border-radius:8px; border:none; color:#fff; cursor:pointer; font-weight:bold;">عودة للمقترحات 🔙</button>
         </div>
     `;
@@ -8660,6 +8689,7 @@ function closeAdminComplaintModal(fromHistory = false) {
 }
 
 async function submitReplyModal(compId, event) {
+    if (typeof canAdminWrite === "function" && !canAdminWrite()) { showAlert("🚫 حساب مشاهدة فقط — لا يمكن الرد."); return; }
     let replyText = document.getElementById('reply_input_modal').value.trim();
     if(!replyText) { showAlert("الرجاء كتابة الرد."); return; }
     
@@ -8691,6 +8721,7 @@ async function submitReplyModal(compId, event) {
 }
 
 async function lockComplaintModal(compId) {
+    if (typeof canAdminWrite === "function" && !canAdminWrite()) { showAlert("🚫 حساب مشاهدة فقط — لا يمكن الإغلاق."); return; }
     if(!confirm("هل أنت متأكد من إغلاق هذه التذكرة نهائياً؟ (لن يتمكن المورد من التعديل عليها مجدداً)")) return;
     try {
         let closerName = currentUserName || "مشرف الإدارة";
@@ -9472,7 +9503,8 @@ firebase.auth().onAuthStateChanged(async function(user){
          }
          
          if(currentRole==="admin" || currentRole==="super_admin"){
-             document.getElementById("adminBtn").classList.remove("hide");
+             if (typeof hasAdminPanelAccess === "function" && hasAdminPanelAccess()) document.getElementById("adminBtn").classList.remove("hide");
+             else document.getElementById("adminBtn").classList.add("hide");
              document.getElementById("adminDashFilter").classList.remove("hide");
              document.getElementById("showRole").innerHTML= currentRole==="super_admin" ? "الصلاحية: Super Admin" : "الصلاحية: Admin";
              document.getElementById("supplierExportBtn").classList.remove("hide");
