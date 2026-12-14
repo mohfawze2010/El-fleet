@@ -17,7 +17,7 @@ function logoutUser(){
  currentRole="supplier";
  adminPermissions = {};
  dataLoaded = false; globalVehicles = []; globalTrips = []; globalDues = [];
- globalCreds = {}; _credsLoaded = false; globalScheduleItems = []; globalAdminLicenseUpdates = [];
+ globalCreds = {}; _credsLoaded = false; try { _admColCache = {}; _notesStatsCache = { t: 0, snap: null }; _sfListCache = { t: 0, snap: null }; } catch (e) {} globalScheduleItems = []; globalAdminLicenseUpdates = [];
  activeBranch = "";
  activeBranches = [];
  myBranchScope = { all: true, keys: new Set(), names: [], restricted: false }; branchRegistry = []; _branchRegLoaded = false; window.__scopeVehKeys = null;
@@ -1159,6 +1159,119 @@ try {
 } catch (e) { console.warn("appcheck", e); }
 const auth = firebase.auth();
 const db = firebase.firestore();
+/* ===== عدّاد قراءات Firestore (V4.9.14) — يعدّ فقط ولا يغيّر أي سلوك ===== */
+const _RC = { day: "", data: {}, pend: {}, off: false, lastFlush: 0, saveT: null };
+function _rcDay() {
+    try { return new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" }); } catch (e) { return new Date().toISOString().slice(0, 10); }
+}
+function _rcRole() {
+    try {
+        if (typeof currentRole === "undefined") return "—";
+        if (currentRole === "super_admin") return "SA";
+        if (currentRole === "admin") return "AD";
+        return (typeof isDelegateUser !== "undefined" && isDelegateUser) ? "DEL" : "SUP";
+    } catch (e) { return "—"; }
+}
+function _rcLoad() {
+    _RC.day = _rcDay();
+    try { _RC.data = JSON.parse(localStorage.getItem("rc_" + _RC.day) || "{}") || {}; } catch (e) { _RC.data = {}; }
+    try {
+        Object.keys(localStorage).forEach(function (k) { if (k.indexOf("rc_") === 0 && k !== "rc_" + _RC.day) localStorage.removeItem(k); });
+    } catch (e) {}
+}
+function _rcCaller() {
+    try {
+        const st = String(new Error().stack || "").split("\n");
+        for (let i = 3; i < st.length; i++) {   // 0 Error, 1 _rcCaller, 2 المغلّف، 3 المستدعي الحقيقي
+            const ln = st[i];
+            const pos = ln.match(/:(\d+):\d+\)?\s*$/);
+            const nm = ln.match(/at (?:async )?([A-Za-z_$][\w$.]*) \(/) || ln.match(/^\s*([A-Za-z_$][\w$]*)@/);
+            if (!pos && !nm) continue;
+            return (nm ? nm[1].replace(/^Object\./, "") : "anon") + "@L" + (pos ? pos[1] : "?");
+        }
+    } catch (e) {}
+    return "?";
+}
+function _rcAdd(col, n, op, tag) {
+    if (!n || col === "usageStats") return;
+    const day = _rcDay();
+    if (day !== _RC.day) { _RC.data = {}; _RC.day = day; }
+    const key = (_rcRole() + ":" + col + "|" + op + "|" + tag).replace(/[.\/\[\]*~`]/g, "_");
+    _RC.data[key] = (_RC.data[key] || 0) + n;
+    _RC.pend[key] = (_RC.pend[key] || 0) + n;
+    if (!_RC.saveT) _RC.saveT = setTimeout(function () {
+        _RC.saveT = null;
+        try { localStorage.setItem("rc_" + _RC.day, JSON.stringify(_RC.data)); } catch (e) {}
+    }, 3000);
+}
+function _rcSnap(s, op, tag) {
+    if (!s) return;
+    const md = s.metadata || {};
+    if (md.fromCache || md.hasPendingWrites) return;
+    if (typeof s.docs !== "undefined") {
+        let n = (op === "listen" && typeof s.docChanges === "function") ? s.docChanges().length : s.size;
+        if (op === "get" && n === 0) n = 1;
+        if (!n) return;
+        let col = (s.docs && s.docs[0] && s.docs[0].ref && s.docs[0].ref.parent) ? s.docs[0].ref.parent.id : "(فارغ)";
+        _rcAdd(col, n, op, tag);
+    } else if (s.ref) {
+        let pid = s.ref.parent ? s.ref.parent.id : "?";
+        _rcAdd((pid === "system" || pid === "uploadedFiles") ? (pid + "/" + s.id) : pid, 1, op, tag);
+    }
+}
+(function _rcPatch() {
+    try {
+        _rcLoad();
+        const FS = firebase.firestore;
+        [FS.Query.prototype, FS.DocumentReference.prototype].forEach(function (proto) {
+            const og = proto.get, ol = proto.onSnapshot;
+            if (og) proto.get = function () {
+                const tag = _rcCaller();
+                const pr = og.apply(this, arguments);
+                try { pr.then(function (sn) { try { _rcSnap(sn, "get", tag); } catch (e) {} }, function () {}); } catch (e) {}
+                return pr;
+            };
+            if (ol) proto.onSnapshot = function () {
+                const tag = _rcCaller();
+                const args = Array.prototype.slice.call(arguments);
+                const fi = args.findIndex(function (a) { return typeof a === "function"; });
+                if (fi >= 0) {
+                    const f = args[fi];
+                    args[fi] = function (sn) { try { _rcSnap(sn, "listen", tag); } catch (e) {} return f.apply(this, arguments); };
+                } else {
+                    const oi = args.findIndex(function (a) { return a && typeof a === "object" && typeof a.next === "function"; });
+                    if (oi >= 0) {
+                        const o = args[oi];
+                        args[oi] = { next: function (sn) { try { _rcSnap(sn, "listen", tag); } catch (e) {} return o.next.apply(o, arguments); }, error: o.error ? o.error.bind(o) : undefined, complete: o.complete ? o.complete.bind(o) : undefined };
+                    }
+                }
+                return ol.apply(this, args);
+            };
+        });
+    } catch (e) { console.warn("reads counter", e); }
+})();
+/** إرسال تجميعي للعدّاد (كتابة واحدة كل 30 دقيقة كحد أقصى لكل جلسة) */
+async function _rcFlush(force) {
+    try {
+        if (_RC.off) return;
+        const keys = Object.keys(_RC.pend);
+        if (!keys.length) return;
+        let tot = 0; keys.forEach(function (k) { tot += _RC.pend[k]; });
+        if (!force && (tot < 20 || Date.now() - _RC.lastFlush < 30 * 60 * 1000)) return;
+        if (!firebase.auth().currentUser) return;
+        const inc = firebase.firestore.FieldValue.increment;
+        const cols = {}; keys.forEach(function (k) { cols[k] = inc(_RC.pend[k]); });
+        const sent = _RC.pend; _RC.pend = {}; _RC.lastFlush = Date.now();
+        try {
+            await db.collection("usageStats").doc(_RC.day).set({ cols: cols, total: inc(tot), updatedAt: Date.now() }, { merge: true });
+        } catch (e) {
+            if (e && e.code === "permission-denied") _RC.off = true;
+            else Object.keys(sent).forEach(function (k) { _RC.pend[k] = (_RC.pend[k] || 0) + sent[k]; });
+        }
+    } catch (e) {}
+}
+setInterval(function () { _rcFlush(false); }, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", function () { if (document.hidden) _rcFlush(false); });
 const storage = firebase.storage();
 // تحميل إعدادات الهوية عند الإقلاع
 setTimeout(function(){ if (typeof loadAppSettings === "function") loadAppSettings(); }, 400);
@@ -3090,10 +3203,10 @@ function renderLicenseNotificationsContent() {
                         let isData = imgStr.startsWith("data:") || imgStr.startsWith("http");
                         if (isData) {
                             imagesHtml += `
-                                <a href="javascript:void(0)" onclick="viewLicenseImage('${sanitizeHTML(update.id)}', ${i})" style="background:#075bb5; color:#fff; padding:6px 10px; border-radius:5px; text-decoration:none; font-size:12px; margin-left:5px; display:inline-block; margin-top:5px;">👁️ عرض الصورة ${i+1}</a>
-                                <a href="${imgStr}" download="License_${(update.plate || 'img').replace(/[^a-zA-Z0-9\u0600-\u06FF]/g,'_')}_${i+1}.jpg" style="background:#17a2b8; color:#fff; padding:6px 10px; border-radius:5px; text-decoration:none; font-size:12px; margin-left:5px; display:inline-block; margin-top:5px;">📥 تحميل</a>`;
+                                <a href="javascript:void(0)" onclick="viewLicenseImage('${sanitizeHTML(update.id)}', ${i})" style="background:#075bb5; color:#fff; padding:3px 8px; border-radius:5px; text-decoration:none; font-size:11px; margin-left:5px; display:inline-block; margin-top:2px;">👁️ عرض الصورة ${i+1}</a>
+                                <a href="${imgStr}" download="License_${(update.plate || 'img').replace(/[^a-zA-Z0-9\u0600-\u06FF]/g,'_')}_${i+1}.jpg" style="background:#17a2b8; color:#fff; padding:3px 8px; border-radius:5px; text-decoration:none; font-size:11px; margin-left:5px; display:inline-block; margin-top:2px;">📥 تحميل</a>`;
                         } else {
-                            imagesHtml += `<span style="background:#6c757d; color:#fff; padding:6px 10px; border-radius:5px; font-size:12px; margin-left:5px; display:inline-block; margin-top:5px;">صورة غير متاحة</span>`;
+                            imagesHtml += `<span style="background:#6c757d; color:#fff; padding:3px 8px; border-radius:5px; font-size:11px; margin-left:5px; display:inline-block; margin-top:2px;">صورة غير متاحة</span>`;
                         }
                     });
                 } else if (update.cleanedAt) {
@@ -3102,7 +3215,7 @@ function renderLicenseNotificationsContent() {
 
                 let updateAuditInfo = "";
                 if(isUpdated) {
-                    updateAuditInfo = `<div style="margin-top:6px; background:#d4edda; border:1px solid #c3e6cb; color:#155724; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold;">
+                    updateAuditInfo = `<div style="margin-top:4px; background:#d4edda; border:1px solid #c3e6cb; color:#155724; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">
                         ✅ تم التحديث والاعتماد بواسطة: ${sanitizeHTML(update.updatedByAdmin)} | 🕒 ${update.updatedAtFormatted || ''}
                     </div>`;
                 }
@@ -3112,25 +3225,25 @@ function renderLicenseNotificationsContent() {
                 let searchBlob = robustNormalize(`${update.supplierName} ${update.supplierSap} ${update.plate} ${update.code} ${updBranch} ${dt} ${isUpdated?'محدث تم':'غير محدث جديد'}`);
 
                 html += `
-                <div class="license-update-card" data-search="${searchBlob}" style="background:${isUpdated ? '#f8f9fa' : '#fff9e6'}; padding:15px; border-radius:10px; margin-bottom:12px; border:2px solid ${isUpdated ? '#28a745' : '#ffc107'};">
-                    <div style="font-size:14px; color:#333; line-height:1.6;">
+                <div class="license-update-card" data-search="${searchBlob}" style="background:${isUpdated ? '#f8f9fa' : '#fff9e6'}; padding:8px 12px; border-radius:10px; margin-bottom:8px; border:1px solid ${isUpdated ? '#28a745' : '#ffc107'};">
+                    <div style="font-size:12px; color:#333; line-height:1.45;">
                         <b>المورد:</b> ${sanitizeHTML(update.supplierName)} (ساب: ${sanitizeHTML(update.supplierSap)})<br>
-                        <b>اللوحة:</b> ${sanitizeHTML(update.plate)} | <b>الكود:</b> ${sanitizeHTML(update.code)} | <b>🏢 الفرع:</b> ${updBranch}<br>
-                        <span style="color:#666; font-size:11px;">🕒 وقت الإرفاق: ${dt}</span><br>
+                        <b>اللوحة:</b> ${sanitizeHTML(update.plate)} | <b>الكود:</b> ${sanitizeHTML(update.code)} | <b>🏢</b> ${updBranch}
+                        <span style="color:#666; font-size:10px;"> | 🕒 ${dt}</span>
                     </div>
                     
                     ${updateAuditInfo}
 
-                    <div style="margin-top:10px; border-top:1px dashed #ccc; padding-top:10px;">
+                    <div style="margin-top:5px; border-top:1px dashed #ccc; padding-top:3px;">
                         ${imagesHtml}
                     </div>
 
-                    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; border-top:1px dashed #ddd; padding-top:10px; align-items:center;">
+                    <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:5px; border-top:1px dashed #ddd; padding-top:6px; align-items:center;">
                         ${!isUpdated ? `
-                            <button type="button" onclick="markLicenseUpdated('${update.id}')" class="lic-del-btn" style="background:#28a745 !important; box-shadow:0 2px 4px rgba(40,167,69,0.3);">✅ تم التحديث</button>
+                            <button type="button" onclick="markLicenseUpdated('${update.id}')" class="lic-del-btn" style="padding:4px 10px !important; font-size:11px !important; border-radius:14px !important; background:#28a745 !important; box-shadow:0 2px 4px rgba(40,167,69,0.3);">✅ تم التحديث</button>
                         ` : ''}
                         ${canManageLicenses() ? `
-                            <button type="button" class="lic-del-btn" onclick="deleteLicenseUpdateRecord('${update.id}')">🗑️ حذف السجل</button>
+                            <button type="button" class="lic-del-btn" style="padding:4px 10px !important; font-size:11px !important; border-radius:14px !important;" onclick="deleteLicenseUpdateRecord('${update.id}')">🗑️ حذف السجل</button>
                         ` : ''}
                     </div>
                 </div>`;
@@ -3934,11 +4047,14 @@ async function saveTripsPeriodNote() {
 /** كاش قائمة الملفات المرفوعة للبحث والتصنيف دون إعادة جلب من السيرفر */
 let _uploadedFilesCache = [];
 
-async function loadUploadedFiles() {
+let _sfListCache = { t: 0, snap: null };
+async function loadUploadedFiles(force) {
     let listDiv = document.getElementById("uploadedFilesList");
-    listDiv.innerHTML = "⏳ جاري تحميل الملفات...";
+    if (!(!force && _sfListCache.snap && Date.now() - _sfListCache.t < 2 * 60 * 1000)) listDiv.innerHTML = "⏳ جاري تحميل الملفات...";
     try {
-        let snap = await db.collection("systemFiles").orderBy("date", "desc").get();
+        let snap;
+        if (!force && _sfListCache.snap && Date.now() - _sfListCache.t < 2 * 60 * 1000) snap = _sfListCache.snap;
+        else { snap = await db.collection("systemFiles").orderBy("date", "desc").get(); _sfListCache = { t: Date.now(), snap: snap }; }
         _uploadedFilesCache = [];
         let seenKey = new Set();
         // مرتّبة من الأحدث — نعرض أول ظهور فقط لكل (اسم+نوع)
@@ -4697,6 +4813,289 @@ async function updateSystemVersion() {
     } catch(e) { console.error(e); }
 }
 
+
+// ============================================================
+// Dashboard Summary + Lazy full data for admin (ترشيد الباقة)
+// ============================================================
+function _emptySummaryBucket() {
+    return { vehicles: 0, trips: 0, success: 0, failed: 0, elec: 0, manual: 0, dues: 0, deductions: 0 };
+}
+function _ensureBranch(summary, branch) {
+    if (!branch) branch = "_غير محدد";
+    if (!summary.byBranch[branch]) summary.byBranch[branch] = _emptySummaryBucket();
+    return summary.byBranch[branch];
+}
+function _ensureMonth(summary, ym) {
+    if (!summary.byMonth[ym]) summary.byMonth[ym] = { trips: 0, success: 0, failed: 0, dues: 0, deductions: 0 };
+    return summary.byMonth[ym];
+}
+function _ensureDay(summary, ymd) {
+    if (!summary.byDay[ymd]) summary.byDay[ymd] = { trips: 0, success: 0, failed: 0, elec: 0, manual: 0, branches: {} };
+    return summary.byDay[ymd];
+}
+function buildDashboardSummaryFromData(vehicles, trips, dues) {
+    const summary = {
+        updatedAt: Date.now(),
+        totals: _emptySummaryBucket(),
+        byBranch: {},
+        byMonth: {},
+        byDay: {}
+    };
+    const vehKeys = new Set();
+    (vehicles || []).forEach(v => {
+        const plate = normalizeValue(v["رقم اللوحة"] || v["رقم اللوحات"] || "");
+        const code = normalizeValue(v["كود الحافلة"] || v["كود"] || "");
+        const key = plate || code || ("r" + Math.random());
+        if (vehKeys.has(key)) return;
+        vehKeys.add(key);
+        summary.totals.vehicles++;
+        const br = String(v["الفرع"] || v["اسم الفرع"] || "").trim() || "_غير محدد";
+        _ensureBranch(summary, br).vehicles++;
+    });
+    (trips || []).forEach(t => {
+        const status = String(t["حالة الرحلة"] || t["الحالة"] || "").trim();
+        const br = String(t["الفرع"] || t["اسم الفرع"] || t["المنطقة"] || "").trim() || "_غير محدد";
+        const dateStr = (typeof onlyDate === "function" ? onlyDate(t["وقت الوردية"] || t["التاريخ"]) : "") || "";
+        const ym = dateStr ? dateStr.slice(0, 7) : "";
+        const isSuccess = status === "رحلة ناجحة";
+        const isFailed = status === "رحلة فاشلة";
+        const isManual = typeof isManualAttendance === "function" ? isManualAttendance(t) : false;
+        const isElec = typeof hasGateValue === "function" ? hasGateValue(t) : false;
+        summary.totals.trips++;
+        if (isSuccess) summary.totals.success++;
+        if (isFailed) summary.totals.failed++;
+        if (isSuccess && isManual) summary.totals.manual++;
+        if (isSuccess && isElec) summary.totals.elec++;
+        const b = _ensureBranch(summary, br);
+        b.trips++; if (isSuccess) b.success++; if (isFailed) b.failed++;
+        if (isSuccess && isManual) b.manual++; if (isSuccess && isElec) b.elec++;
+        if (ym) {
+            const m = _ensureMonth(summary, ym);
+            m.trips++; if (isSuccess) m.success++; if (isFailed) m.failed++;
+        }
+        if (dateStr) {
+            const d = _ensureDay(summary, dateStr);
+            d.trips++; if (isSuccess) d.success++; if (isFailed) d.failed++;
+            if (isSuccess && isManual) d.manual++; if (isSuccess && isElec) d.elec++;
+            if (!d.branches[br]) d.branches[br] = { trips: 0, success: 0, failed: 0, elec: 0, manual: 0 };
+            const db = d.branches[br];
+            db.trips++; if (isSuccess) db.success++; if (isFailed) db.failed++;
+            if (isSuccess && isManual) db.manual++; if (isSuccess && isElec) db.elec++;
+        }
+    });
+    (dues || []).forEach(drow => {
+        const amount = typeof parseDuesMoney === "function"
+            ? parseDuesMoney(drow["مبلغ الرحلات"] || drow["المبلغ"] || 0)
+            : (Math.trunc(parseFloat(String(drow["مبلغ الرحلات"] || drow["المبلغ"] || 0).replace(/,/g, "")) || 0));
+        const ded = typeof getDuesDeduction === "function" ? getDuesDeduction(drow) : 0;
+        const br = String(drow["الفرع"] || drow["اسم الفرع"] || "").trim() || "_غير محدد";
+        const period = String(drow["الفترة"] || "").trim();
+        const ym = period ? period.slice(0, 7) : "";
+        summary.totals.dues += amount;
+        summary.totals.deductions += ded;
+        const b = _ensureBranch(summary, br);
+        b.dues += amount; b.deductions += ded;
+        if (ym) {
+            const m = _ensureMonth(summary, ym);
+            m.dues += amount; m.deductions += ded;
+        }
+    });
+    return summary;
+}
+async function saveDashboardSummary(summary) {
+    if (!summary) return;
+    try {
+        await db.collection("system").doc("dashboard_summary").set(summary, { merge: true });
+        window.__adminSummary = summary;
+        console.log("[dashboard_summary] saved", summary.totals);
+    } catch (e) { console.warn("[dashboard_summary] save failed", e); }
+}
+async function rebuildAndSaveDashboardSummary() {
+    try {
+        let vehicles = globalVehicles || [];
+        let trips = globalTrips || [];
+        let dues = globalDues || [];
+        try {
+            const [v, t, d] = await Promise.all([
+                downloadAllData("vehicles").catch(() => vehicles),
+                downloadAllData("trips").catch(() => trips),
+                downloadAllData("dues").catch(() => dues)
+            ]);
+            if (v && v.length) vehicles = v;
+            if (t && t.length) trips = t;
+            if (d && d.length) dues = d;
+        } catch (eDl) { console.warn("summary data fetch", eDl); }
+        const summary = buildDashboardSummaryFromData(vehicles, trips, dues);
+        await saveDashboardSummary(summary);
+        return summary;
+    } catch (e) {
+        console.warn("[dashboard_summary] rebuild failed", e);
+        return null;
+    }
+}
+window.__adminFullDataPromise = null;
+async function ensureAdminFullData(reason) {
+    if (!(currentRole === "admin" || currentRole === "super_admin")) return true;
+    if ((globalVehicles || []).length + (globalTrips || []).length + (globalDues || []).length > 0) return true;
+    if (window.__adminFullDataPromise) return window.__adminFullDataPromise;
+    window.__adminFullDataPromise = (async function () {
+        try {
+            showLoadingOverlay("جاري تحميل البيانات التفصيلية" + (reason ? " (" + reason + ")" : "") + "...");
+            setLoadProgress(15, "جاري التحميل...");
+            let cachePrefix = "elaraby_admin_v6_";
+            let serverVersion = 0;
+            try {
+                let metaDoc = await db.collection("system").doc("meta").get();
+                serverVersion = metaDoc.exists ? (metaDoc.data().version || 0) : 0;
+            } catch (e) {}
+            let bundle = null;
+            try { bundle = await idbGet(cachePrefix + "bundle"); } catch (e) {}
+            if (serverVersion > 0 && bundle && bundle.v === serverVersion && bundle.vehicles && bundle.trips && bundle.dues) {
+                globalVehicles = bundle.vehicles;
+                globalTrips = bundle.trips;
+                globalDues = bundle.dues;
+            } else {
+                const [v, t, d] = await Promise.all([
+                    downloadAllData("vehicles"),
+                    downloadAllData("trips"),
+                    downloadAllData("dues")
+                ]);
+                globalVehicles = v || [];
+                globalTrips = t || [];
+                globalDues = d || [];
+                try {
+                    await idbSet(cachePrefix + "bundle", { v: serverVersion, vehicles: globalVehicles, trips: globalTrips, dues: globalDues });
+                } catch (eC) {}
+            }
+            try {
+                const notesSnap = await _adminColCached("notes");
+                const notesMap = {};
+                notesSnap.forEach(doc => { notesMap[doc.id] = (doc.data() || {}).note; });
+                globalTrips.forEach(tr => { if (notesMap[tr.id]) tr.note = notesMap[tr.id]; });
+            } catch (eN) {}
+            try {
+                const supSnap = await _adminColCached("suppliers");
+                globalSupplierDataMap.clear();
+                supSnap.forEach(doc => {
+                    let dd = doc.data(); dd.uid = doc.id;
+                    let k = normalizeValue(dd.sapNumber); if (k) globalSupplierDataMap.set(k, dd);
+                });
+            } catch (eS) {}
+            dataLoaded = true;
+            hideLoadingOverlay();
+            return true;
+        } catch (e) {
+            hideLoadingOverlay();
+            window.__adminFullDataPromise = null;
+            showAlert("تعذر تحميل البيانات التفصيلية: " + (e.message || e));
+            return false;
+        }
+    })();
+    return window.__adminFullDataPromise;
+}
+function applyAdminSummaryToCards(summary) {
+    if (!summary || !summary.totals) return false;
+    try {
+        const fromDate = (document.getElementById("globalFromDate") || {}).value || "";
+        const toDate = (document.getElementById("globalToDate") || {}).value || "";
+        const branches = (typeof activeBranches !== "undefined" && activeBranches && activeBranches.length)
+            ? activeBranches.slice()
+            : ((typeof activeBranch !== "undefined" && activeBranch) ? [activeBranch] : []);
+        let src = Object.assign({}, summary.totals);
+        if (branches.length === 1 && summary.byBranch && summary.byBranch[branches[0]]) {
+            src = Object.assign({}, summary.byBranch[branches[0]]);
+        } else if (branches.length > 1 && summary.byBranch) {
+            src = { vehicles: 0, trips: 0, success: 0, failed: 0, elec: 0, manual: 0, dues: 0, deductions: 0 };
+            branches.forEach(br => {
+                const b = summary.byBranch[br]; if (!b) return;
+                src.vehicles += b.vehicles || 0; src.trips += b.trips || 0;
+                src.success += b.success || 0; src.failed += b.failed || 0;
+                src.elec += b.elec || 0; src.manual += b.manual || 0;
+                src.dues += b.dues || 0; src.deductions += b.deductions || 0;
+            });
+        }
+        if ((fromDate || toDate) && summary.byDay) {
+            let agg = { trips: 0, success: 0, failed: 0, elec: 0, manual: 0 };
+            Object.keys(summary.byDay).forEach(day => {
+                if (fromDate && day < fromDate) return;
+                if (toDate && day > toDate) return;
+                const d = summary.byDay[day];
+                if (branches.length === 1 && d.branches && d.branches[branches[0]]) {
+                    const bb = d.branches[branches[0]];
+                    agg.trips += bb.trips || 0; agg.success += bb.success || 0; agg.failed += bb.failed || 0;
+                    agg.elec += bb.elec || 0; agg.manual += bb.manual || 0;
+                } else if (branches.length > 1 && d.branches) {
+                    branches.forEach(br => {
+                        const bb = d.branches[br]; if (!bb) return;
+                        agg.trips += bb.trips || 0; agg.success += bb.success || 0; agg.failed += bb.failed || 0;
+                        agg.elec += bb.elec || 0; agg.manual += bb.manual || 0;
+                    });
+                } else if (!branches.length) {
+                    agg.trips += d.trips || 0; agg.success += d.success || 0; agg.failed += d.failed || 0;
+                    agg.elec += d.elec || 0; agg.manual += d.manual || 0;
+                }
+            });
+            src = Object.assign({}, src, agg);
+        }
+        const elV = document.getElementById("numVehicles");
+        const elS = document.getElementById("numSuccess");
+        const elF = document.getElementById("numFailed");
+        const elT = document.getElementById("numTotal");
+        const elP = document.getElementById("numPerf");
+        if (elV) elV.innerHTML = src.vehicles || 0;
+        if (elS) elS.innerHTML = src.success || 0;
+        if (elF) elF.innerHTML = src.failed || 0;
+        const total = src.trips || 0;
+        if (elT) elT.innerHTML = total;
+        if (elP) elP.innerHTML = (total ? Math.round(((src.success || 0) / total) * 100) : 0) + "%";
+        const duesEl = document.getElementById("numDues");
+        if (duesEl) {
+            duesEl.innerHTML = (typeof formatMoneyInt === "function" ? formatMoneyInt(src.dues || 0) : (src.dues || 0).toLocaleString("en-US")) + " ج";
+        }
+        const dedEl = document.getElementById("numDuesDeduction");
+        if (dedEl) {
+            const dv = src.deductions || 0;
+            dedEl.style.display = "block";
+            dedEl.style.color = dv > 0 ? "#28a745" : "#dc3545";
+            const abs = Math.abs(dv);
+            const txt = typeof formatMoneyInt === "function" ? formatMoneyInt(abs) : abs.toLocaleString("en-US");
+            dedEl.innerHTML = (dv > 0 ? "استرداد: " : "خصومات: ") + txt + " ج";
+            dedEl.style.opacity = abs ? "1" : "0.55";
+        }
+        const _sa = document.getElementById("successAttendance");
+        if (_sa && (src.success || 0) > 0 && typeof attendanceStatsHTML === "function") {
+            _sa.innerHTML = attendanceStatsHTML(src.elec || 0, src.manual || 0);
+            _sa.style.display = "block";
+        } else if (_sa) { _sa.style.display = "none"; }
+        return true;
+    } catch (e) {
+        console.warn("applyAdminSummaryToCards", e);
+        return false;
+    }
+}
+async function manualRebuildDashboardSummary() {
+    if (currentRole !== "super_admin" && currentRole !== "admin") {
+        showAlert("متاح للإدارة فقط.");
+        return;
+    }
+    try {
+        showLoadingOverlay("جاري إعادة حساب ملخص اللوحة...");
+        await ensureAdminFullData("إعادة حساب الملخص");
+        const s = await rebuildAndSaveDashboardSummary();
+        hideLoadingOverlay();
+        if (s && s.totals) {
+            applyAdminSummaryToCards(s);
+            showAlert("✅ تم تحديث ملخص اللوحة.\\nمركبات: " + (s.totals.vehicles||0) + " | رحلات: " + (s.totals.trips||0) + " | ناجحة: " + (s.totals.success||0) + " | فاشلة: " + (s.totals.failed||0));
+        } else {
+            showAlert("⚠️ تعذر بناء الملخص. تأكد من وجود بيانات مرفوعة.");
+        }
+    } catch (e) {
+        hideLoadingOverlay();
+        showAlert("❌ " + (e.message || e));
+    }
+}
+
+
 async function safeUploadTest(inputId, label) {
     const fileInput = document.getElementById(inputId);
     const resultDiv = document.getElementById('adminResult');
@@ -4926,8 +5325,12 @@ async function safeUploadTest(inputId, label) {
             let noAccountSaps = [];
             try {
                 let knownSaps = new Set();
-                let supSnap = await db.collection("suppliers").get();
-                supSnap.forEach(d => { let n = normalizeValue(d.data().sapNumber); if (n) knownSaps.add(n); });
+                if (globalSupplierDataMap && globalSupplierDataMap.size > 0) {
+                    globalSupplierDataMap.forEach((v, k) => { if (k) knownSaps.add(k); });
+                } else {
+                    let supSnap = await db.collection("suppliers").get();
+                    supSnap.forEach(d => { let n = normalizeValue(d.data().sapNumber); if (n) knownSaps.add(n); });
+                }
                 if (knownSaps.size) noAccountSaps = Array.from(fileSaps).filter(s => !knownSaps.has(s));
             } catch (eSup) { console.warn("suppliers check", eSup); }
 
@@ -4988,6 +5391,12 @@ async function safeUploadTest(inputId, label) {
             // 3) آخر خطوة: رفع رقم النسخة ليعرف الجميع أن البيانات اكتملت
             await db.collection("system").doc("meta").set({ version: Date.now() }, { merge: true });
 
+            // 4) تحديث ملخص اللوحة (تكلفة أثناء الرفع فقط)
+            try {
+                setAdminProgress(97, "جاري تحديث ملخص اللوحة...");
+                await rebuildAndSaveDashboardSummary();
+            } catch (eSum) { console.warn("summary rebuild", eSum); }
+
             let matchNote = `<br><span style="color:#155724;font-size:12px;">✓ ${data.length} صف مرتبط بـ ${fileSaps.size} مورد (برقم ساب).</span>`;
             matchNote += scopeNote;
             if (collectionName === "vehicles") {
@@ -5015,7 +5424,7 @@ async function safeUploadTest(inputId, label) {
             resultDiv.innerHTML = `✅ تم رفع وتحديث ${label} بنجاح (${data.length} سجل)!` + matchNote + replaceNote;
             fileInput.value = "";
             
-            loadUploadedFiles();
+            loadUploadedFiles(true);
             dataLoaded = false;
             await loadSupplierData();
             window.__uploadInProgress = false;
@@ -5070,7 +5479,7 @@ async function deleteUploadedFile(fileId, collectionName, fileName) {
 
         document.getElementById("adminResult").innerHTML = `✅ تم حذف الملف "${fileName}" (${removedDocs} وثيقة بيانات) بنجاح.`;
         if (typeof logAudit === "function") logAudit("حذف ملف مرفوع", "تم حذف الملف واستبعاد سجلاته", { before: fileName, after: "محذوف" });
-        loadUploadedFiles();
+        loadUploadedFiles(true);
         dataLoaded = false;
         loadSupplierData();
     } catch(e) {
@@ -5283,7 +5692,7 @@ async function factoryResetSection(section) {
             n = await deleteCollectionInBatches("notes");
             if (globalTrips) globalTrips.forEach(t => { delete t.note; });
             showAlert("✅ تم حذف " + n + " ملاحظة رحلة.");
-            if (typeof refreshFailedTripsStats === "function") refreshFailedTripsStats();
+            if (typeof refreshFailedTripsStats === "function") refreshFailedTripsStats(true);
         } else if (section === "licenses") {
             await deleteCollectionInBatches("licenseUpdates"); _licRegister([]);
             globalAdminLicenseUpdates = [];
@@ -5361,7 +5770,7 @@ async function wipeAllData() {
         } catch (e) {}
         try { indexedDB.deleteDatabase("ElarabyFleetDB"); } catch (e) {}
 
-        loadUploadedFiles();
+        loadUploadedFiles(true);
         // إعادة رسم الإحصائيات (المستحقات تصبح 0)
         if (typeof loadSupplierData === "function") {
             try { await loadSupplierData(); } catch (e) { console.warn(e); }
@@ -6408,7 +6817,7 @@ function switchAdminTab(tabId, btnElement) {
         else if (prev) { prev.style.display = 'none'; }
         // مشرف عادي بصلاحية الفروع فقط: إخفاء بقية أقسام الإعدادات
         let isSuper = (currentRole === "super_admin");
-        ["acc_set_brand","acc_set_credits","acc_set_factory"].forEach(function(id){
+        ["acc_set_brand","acc_set_credits","acc_set_factory","acc_set_reads"].forEach(function(id){
             let el = document.getElementById(id);
             if (el) el.style.display = isSuper ? "" : "none";
         });
@@ -6423,6 +6832,9 @@ function switchAdminTab(tabId, btnElement) {
     }
     if (tabId === 'tab-reports' && typeof refreshFailedTripsStats === 'function') {
         refreshFailedTripsStats();
+    }
+    if (tabId === 'tab-data' && typeof ensureAdminFullData === 'function') {
+        ensureAdminFullData("تبويب البيانات").catch(function(){});
     }
     if (tabId === 'tab-audit' && typeof loadAuditLog === 'function') loadAuditLog();
     if (tabId === 'tab-msgs' && typeof populateMsgBranchChecks === 'function') {
@@ -7015,6 +7427,8 @@ function selectMsgSupplier(sap, name) {
                 </div>
                 <p style="font-size:12px; color:#666; margin-top:0; line-height:1.6;">تجميع ملاحظات الموردين على <b>الرحلات الفاشلة</b> في ملف إكسيل واحد للمتابعة والمراجعة.</p>
                 <button type="button" onclick="exportNotesReport()" style="background:#dc3545; color:#fff; font-weight:bold; margin-bottom:0; border:none; border-radius:8px; padding:12px; width:100%; cursor:pointer;">📥 تحميل تقرير الرحلات الفاشلة</button>
+                <button type="button" onclick="manualRebuildDashboardSummary()" style="background:#075bb5; color:#fff; font-weight:bold; margin-top:10px; border:none; border-radius:8px; padding:12px; width:100%; cursor:pointer;">🔄 إعادة حساب ملخص اللوحة (مرة واحدة)</button>
+                <p style="font-size:11px; color:#666; margin:8px 0 0 0; line-height:1.5;">يُحدَّث الملخص تلقائياً عند كل رفع. استخدم الزر أعلاه إذا كانت الأرقام غير محدّثة أو لأول مرة بعد التحديث.</p>
             </div>
         </div>
 
@@ -7032,6 +7446,25 @@ function selectMsgSupplier(sap, name) {
         </div>
 
         <div id="tab-settings" class="tab-content">
+
+            <div class="upload-accordion" data-color="gray" id="acc_set_reads" style="margin-bottom:10px;">
+                <div class="upload-acc-header" onclick="toggleUploadAccordion('acc_set_reads')">
+                    <span class="upload-acc-plus">+</span>
+                    <p class="upload-acc-title">📈 عدّاد قراءات قاعدة البيانات (حسّاس)</p>
+                </div>
+                <div class="upload-acc-body">
+                    <p style="font-size:11px; color:#856404; background:#fff8e1; border:1px solid #ffe08a; border-radius:8px; padding:8px 10px; margin:0 0 10px 0; line-height:1.6;">
+                        هذا القسم للإدارة العليا فقط. يعرض استهلاك قراءات Firestore اليومي لمراقبة الباقة المجانية. كل ضغطة «عرض» تستهلك قراءة واحدة تقريبًا.
+                    </p>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+                        <label style="font-size:12px; font-weight:bold;">اليوم:</label>
+                        <input type="date" id="rcDayInput" style="width:auto !important; margin:0; padding:4px 8px; font-size:12px;">
+                        <button type="button" onclick="showReadsCounter()" style="width:auto !important; margin:0; padding:5px 12px; font-size:12px; background:#075bb5; color:#fff; border:none; border-radius:14px; font-weight:bold;">عرض العدّاد</button>
+                    </div>
+                    <div id="readsCounterBox" style="font-size:12px; color:#333;">اختر اليوم ثم اضغط «عرض العدّاد».</div>
+                </div>
+            </div>
+
 
             <div class="upload-accordion" data-color="blue" id="acc_set_brand" style="margin-bottom:10px;">
                 <div class="upload-acc-header" onclick="toggleUploadAccordion('acc_set_brand')">
@@ -8306,18 +8739,18 @@ function openAdminNotificationsPanel() {
                 let reportedInfoHtml = "";
                 if (req.isReported) {
                     reportedInfoHtml = `
-                    <div style="margin-top:8px; margin-bottom:8px; background:#d4edda; border:1px solid #c3e6cb; color:#155724; padding:6px 10px; border-radius:6px; font-size:12px; font-weight:bold;">
+                    <div style="margin-top:6px; background:#d4edda; border:1px solid #c3e6cb; color:#155724; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">
                         ✅ تم الإبلاغ بواسطة: ${sanitizeHTML(req.reportedBy)} | 🕒 ${sanitizeHTML(req.reportedAt)}
                     </div>`;
                 }
 
                 let reportButtonHtml = `
-                <button type="button" onclick="markPasswordRequestReported('${req.id}', event)" style="flex:1; padding:8px 12px; font-size:12px; background:${req.isReported ? '#198754' : '#0d6efd'}; color:#fff; border-radius:6px; border:none; cursor:pointer; font-weight:bold;">
+                <button type="button" onclick="markPasswordRequestReported('${req.id}', event)" style="width:auto !important; flex:0 0 auto; margin:0; padding:4px 10px; font-size:11px; line-height:1.4; background:${req.isReported ? '#198754' : '#0d6efd'}; color:#fff; border-radius:14px; border:none; cursor:pointer; font-weight:bold; box-shadow:0 1px 3px rgba(0,0,0,.18);">
                     ${req.isReported ? '✓ تم الإبلاغ (تحديث)' : '📞 تم الإبلاغ'}
                 </button>`;
 
                 let deleteButtonHtml = canDeletePasswordRequests() ? `
-                    <button type="button" onclick="deletePasswordRequest('${req.id}', event)" style="padding:8px 12px; font-size:12px; background:#e47377; color:#fff; border-radius:6px; border:none; cursor:pointer;">مسح الطلب 🗑️</button>
+                    <button type="button" onclick="deletePasswordRequest('${req.id}', event)" style="width:auto !important; flex:0 0 auto; margin:0; padding:4px 10px; font-size:11px; line-height:1.4; background:#dc3545; color:#fff; border-radius:14px; border:none; cursor:pointer; font-weight:bold; box-shadow:0 1px 3px rgba(0,0,0,.18);">مسح الطلب 🗑️</button>
                 ` : '';
 
                 let phoneSafe = String(req.phone || "").replace(/[^0-9+]/g, "");
@@ -8326,20 +8759,23 @@ function openAdminNotificationsPanel() {
                     let adminName = (adminFound && adminFound.ownerName) ? adminFound.ownerName : (req.adminName || req.ownerName || "مشرف مسجل");
                     let currentPass = (adminFound && credOf(adminFound.uid)) ? credOf(adminFound.uid) : (req.assignedPassword || "غير مسجل");
                     html += `
-                    <div style="background:#fff0f3; padding:15px; border-radius:10px; margin-bottom:12px; border:2px solid #e63946;">
-                        <div style="margin-bottom:8px;"><span style="font-size:12px; color:#d90429; font-weight:bold;">👑 طلب خاص بمشرف | 📅 ${dateStr}</span></div>
-                        <div style="font-size:14px; color:#333; margin-bottom:12px;">
-                            اسم المشرف: <b style="color:#d90429;">${sanitizeHTML(adminName)}</b><br>
-                            هاتف: <b style="color:#075bb5; font-size:16px;">${sanitizeHTML(req.phone)}</b><br><br>
-                            <span style="background:#ffe3e3; padding:5px 10px; border-radius:5px; border:1px solid #ffc9c9; display:inline-block;">
+                    <div style="background:#fff0f3; padding:10px 12px; border-radius:10px; margin-bottom:10px; border:1px solid #e63946;">
+                        <div style="margin-bottom:3px;"><span style="font-size:11px; color:#d90429; font-weight:bold;">👑 طلب خاص بمشرف | 📅 ${dateStr}</span></div>
+                        <div style="font-size:13px; color:#333; margin-bottom:6px; line-height:1.5;">
+                            المشرف: <b style="color:#d90429;">${sanitizeHTML(adminName)}</b> | 
+                            هاتف: <b style="color:#075bb5; font-size:13px;">${sanitizeHTML(req.phone)}</b>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <span style="background:#ffe3e3; padding:3px 8px; border-radius:5px; border:1px solid #ffc9c9; display:inline-block; font-size:12px;">
                                 كلمة المرور:
-                                <b id="req_pass_${req.id}" style="color:#b7094c; font-size:16px; display:none;">${sanitizeHTML(currentPass)}</b>
+                                <b id="req_pass_${req.id}" style="color:#b7094c; font-size:13px; display:none;">${sanitizeHTML(currentPass)}</b>
                                 <button type="button" onclick="togglePassVisibility('req_pass_${req.id}', this)" style="border:none; background:none; color:#075bb5; font-size:12px; cursor:pointer; text-decoration:underline;">إظهار 👁</button>
-                                <button type="button" onclick="event.stopPropagation(); openWhatsAppWithPassword('${phoneSafe}', (document.getElementById('req_pass_${req.id}')||{}).innerText||'', '${String(adminName||'').replace(/[^\u0600-\u06FFA-Za-z0-9 ]/g, '')}')" style="margin-right:6px; width:auto !important; padding:4px 10px; font-size:11px; background:#25D366; color:#fff; border:none; border-radius:6px; cursor:pointer;">💬 واتساب</button>
                             </span>
+                            <span style="flex:1;"></span>
+                            <button type="button" onclick="event.stopPropagation(); openWhatsAppWithPassword('${phoneSafe}', (document.getElementById('req_pass_${req.id}')||{}).innerText||'', '${String(adminName||'').replace(/[^\u0600-\u06FFA-Za-z0-9 ]/g, '')}')" title="واتساب" style="margin:0; width:30px !important; height:30px; min-width:30px; padding:0; font-size:15px; line-height:30px; background:#25D366; color:#fff; border:none; border-radius:50%; cursor:pointer; box-shadow:0 1px 4px rgba(37,211,102,.5); flex:0 0 auto;">💬</button>
+                                ${reportButtonHtml}${deleteButtonHtml}
                         </div>
                         ${reportedInfoHtml}
-                        <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">${reportButtonHtml}${deleteButtonHtml}</div>
                     </div>`;
                 } else {
                     let supplierFound = null;
@@ -8352,32 +8788,37 @@ function openAdminNotificationsPanel() {
                         let currentPass = sanitizeHTML(credOf(supplierFound.uid)) || "غير مسجلة (حساب قديم)";
                         let sName = supplierFound.ownerName || "";
                         html += `
-                        <div style="background:#fff8e6; padding:15px; border-radius:10px; margin-bottom:12px; border:2px solid #ffc107;">
-                            <div style="margin-bottom:8px;"><span style="font-size:12px; color:#856404; font-weight:bold;">👤 طلب مورد | 📅 ${dateStr}</span></div>
-                            <div style="font-size:14px; color:#333; margin-bottom:12px;">
-                                طلب من: <b style="color:#075bb5;">${sanitizeHTML(sName)}</b><br>
+                        <div style="background:#fff8e6; padding:10px 12px; border-radius:10px; margin-bottom:10px; border:1px solid #ffc107;">
+                            <div style="margin-bottom:3px;"><span style="font-size:11px; color:#856404; font-weight:bold;">👤 طلب مورد | 📅 ${dateStr}</span></div>
+                            <div style="font-size:13px; color:#333; margin-bottom:6px; line-height:1.5;">
+                                <b style="color:#075bb5;">${sanitizeHTML(sName)}</b> | 
                                 ساب: <b>${sanitizeHTML(supplierFound.sapNumber)}</b> | مكتب: <b>${sanitizeHTML(supplierFound.officeName)}</b><br>
-                                هاتف: <b style="color:#28a745; font-size:16px;">${sanitizeHTML(req.phone)}</b><br><br>
-                                <span style="background:#d4edda; padding:5px 10px; border-radius:5px; border:1px solid #c3e6cb; display:inline-block;">
+                                هاتف: <b style="color:#28a745; font-size:13px;">${sanitizeHTML(req.phone)}</b>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <span style="background:#d4edda; padding:3px 8px; border-radius:5px; border:1px solid #c3e6cb; display:inline-block; font-size:12px;">
                                     كلمة المرور:
-                                    <b id="req_pass_${req.id}" style="color:#155724; font-size:16px; display:none;">${currentPass}</b>
+                                    <b id="req_pass_${req.id}" style="color:#155724; font-size:13px; display:none;">${currentPass}</b>
                                     <button type="button" onclick="togglePassVisibility('req_pass_${req.id}', this)" style="border:none; background:none; color:#075bb5; font-size:12px; cursor:pointer; text-decoration:underline;">إظهار 👁</button>
-                                    <button type="button" onclick="event.stopPropagation(); openWhatsAppWithPassword('${phoneSafe}', (document.getElementById('req_pass_${req.id}')||{}).innerText||'', '${String(sName||'').replace(/[^\u0600-\u06FFA-Za-z0-9 ]/g, '')}')" style="margin-right:6px; width:auto !important; padding:4px 10px; font-size:11px; background:#25D366; color:#fff; border:none; border-radius:6px; cursor:pointer;">💬 واتساب</button>
                                 </span>
+                                <span style="flex:1;"></span>
+                                <button type="button" onclick="event.stopPropagation(); openWhatsAppWithPassword('${phoneSafe}', (document.getElementById('req_pass_${req.id}')||{}).innerText||'', '${String(sName||'').replace(/[^\u0600-\u06FFA-Za-z0-9 ]/g, '')}')" title="واتساب" style="margin:0; width:30px !important; height:30px; min-width:30px; padding:0; font-size:15px; line-height:30px; background:#25D366; color:#fff; border:none; border-radius:50%; cursor:pointer; box-shadow:0 1px 4px rgba(37,211,102,.5); flex:0 0 auto;">💬</button>
+                                ${reportButtonHtml}${deleteButtonHtml}
                             </div>
                             ${reportedInfoHtml}
-                            <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">${reportButtonHtml}${deleteButtonHtml}</div>
                         </div>`;
                     } else {
                         html += `
-                        <div style="background:#f8d7da; padding:15px; border-radius:10px; margin-bottom:12px; border:2px solid #f5c6cb;">
-                            <div style="margin-bottom:8px;"><span style="font-size:12px; color:#721c24; font-weight:bold;">📅 ${dateStr}</span></div>
-                            <div style="font-size:14px; color:#721c24; margin-bottom:8px;">
-                                ⚠️ طلب من رقم <b>غير مسجل</b>:<br>
-                                هاتف: <b style="font-size:16px;">${sanitizeHTML(req.phone)}</b>
+                        <div style="background:#f8d7da; padding:10px 12px; border-radius:10px; margin-bottom:10px; border:1px solid #f5c6cb;">
+                            <div style="margin-bottom:3px;"><span style="font-size:11px; color:#721c24; font-weight:bold;">📅 ${dateStr}</span></div>
+                            <div style="font-size:13px; color:#721c24; margin-bottom:6px;">
+                                ⚠️ طلب من رقم <b>غير مسجل</b> | هاتف: <b style="font-size:13px;">${sanitizeHTML(req.phone)}</b>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <span style="flex:1;"></span>
+                                ${reportButtonHtml}${deleteButtonHtml}
                             </div>
                             ${reportedInfoHtml}
-                            <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">${reportButtonHtml}${deleteButtonHtml}</div>
                         </div>`;
                     }
                 }
@@ -8840,7 +9281,7 @@ async function exportComplaintsToExcel() {
 let _verCheckBusy = false, _verCheckLast = 0;
 async function checkDataVersionAndReload() {
     if (_verCheckBusy || !dataLoaded || window.__uploadInProgress) return;
-    if (Date.now() - _verCheckLast < 60000) return; // مرة كل دقيقة كحد أقصى
+    if (Date.now() - _verCheckLast < 5 * 60000) return; // مرة كل 5 دقائق كحد أقصى
     _verCheckLast = Date.now();
     _verCheckBusy = true;
     try {
@@ -8855,6 +9296,15 @@ async function checkDataVersionAndReload() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDataVersionAndReload(); });
 setInterval(checkDataVersionAndReload, 10 * 60 * 1000);
 
+let _admColCache = {};
+/** قراءة مجموعة إدارية كاملة مع كاش قصير (3 دقائق) لتفادي تكرارها عند إعادة التحميل المتتالية بعد رفع عدة ملفات */
+async function _adminColCached(name) {
+    let c = _admColCache[name];
+    if (c && Date.now() - c.t < 3 * 60 * 1000) return c.snap;
+    let snap = await db.collection(name).get();
+    _admColCache[name] = { t: Date.now(), snap: snap };
+    return snap;
+}
 let _loadP = null, _loadAgain = false;
 /** تحميل واحد في نفس الوقت: أي استدعاء أثناء التحميل ينتظر نفس العملية ثم يعيد العرض مرة واحدة */
 function loadSupplierData() {
@@ -8910,6 +9360,15 @@ async function _loadSupplierDataImpl(){
        showLoadingOverlay("جاري التحقق من التحديثات...");
        
        let isAdmin = (currentRole === "admin" || currentRole === "super_admin");
+
+       // ملخص اللوحة مبكراً (قراءة واحدة)
+       if (isAdmin) {
+           try {
+               let sumSnap = await db.collection("system").doc("dashboard_summary").get();
+               window.__adminSummary = sumSnap.exists ? sumSnap.data() : null;
+           } catch (eSum) { window.__adminSummary = null; }
+       }
+
        let cachePrefix = isAdmin ? "elaraby_admin_v6_" : "elaraby_supplier_v6_" + loggedInSupplierSapGlobal + (isDelegateUser && loggedInDelegatePhone ? ("_d_" + loggedInDelegatePhone + "_s" + loggedInDelegateSaps.join("-")) : "") + "_";
 
        clearOldLocalStorage();
@@ -8944,9 +9403,15 @@ async function _loadSupplierDataImpl(){
                let _done = 0;
                const tick = (pr) => pr.then(r => { _done++; setLoadProgress(20 + _done * 20, "جاري تحميل البيانات من السيرفر... (" + _done + "/3)"); return r; });
                if (isAdmin) {
-                   [vData, tData, dData] = await Promise.all([
-                       tick(downloadAllData("vehicles")), tick(downloadAllData("trips")), tick(downloadAllData("dues"))
-                   ]);
+                   // ترشيد الباقة: إن وُجد ملخص جاهز نتخطى التحميل الكامل عند الدخول
+                   if (window.__adminSummary && window.__adminSummary.totals) {
+                       vData = []; tData = []; dData = [];
+                       setLoadProgress(80, "تم تحميل الملخص — الكروت جاهزة");
+                   } else {
+                       [vData, tData, dData] = await Promise.all([
+                           tick(downloadAllData("vehicles")), tick(downloadAllData("trips")), tick(downloadAllData("dues"))
+                       ]);
+                   }
                } else if (loggedInSupplierSapGlobal && isDelegateUser && loggedInDelegatePhone) {
                    // المفوض: جلب كل الأقسام المسجّلة على هاتفه (قد تكون عند أكثر من مورد/فرع) بدون باقي بيانات الموردين
                    [vData, tData, dData] = await Promise.all([
@@ -9005,7 +9470,7 @@ async function _loadSupplierDataImpl(){
            setLoadProgress(92, "جاري تحميل الملاحظات...");
            // المورد: ملاحظاته فقط (استعلام بالساب) — الأدمن: الكل
            const notesSnap = isAdmin
-               ? await db.collection("notes").get()
+               ? await _adminColCached("notes")
                : (loggedInSupplierSapGlobal
                    ? await getByMySaps("notes", "supplierSap")
                    : { forEach: function(){} });
@@ -9015,7 +9480,7 @@ async function _loadSupplierDataImpl(){
        
        if (currentRole === "admin" || currentRole === "super_admin") {
            try {
-               const supSnap = await db.collection("suppliers").get();
+               const supSnap = await _adminColCached("suppliers");
                globalSupplierDataMap.clear();
                supSnap.forEach(doc => { 
                    let d = doc.data(); d.uid = doc.id; 
@@ -9026,7 +9491,7 @@ async function _loadSupplierDataImpl(){
 
        setLoadProgress(96, "جاري تجهيز الشاشة...");
        if (isAdmin) try {
-           const adminUsersSnap = await db.collection("users").get();
+           const adminUsersSnap = await _adminColCached("users");
            globalAdminsMap.clear();
            adminUsersSnap.forEach(doc => {
                let d = doc.data();
@@ -9268,6 +9733,18 @@ async function _loadSupplierDataImpl(){
    let vehiclesKeys = new Set(); 
    let codesKeys = new Set(); 
    let success=0, failed=0, totalTrips=0;
+
+   // أدمن بدون بيانات تفصيلية: اعرض الكروت من الملخص
+   if ((currentRole === "admin" || currentRole === "super_admin")
+       && window.__adminSummary && window.__adminSummary.totals
+       && !(globalVehicles || []).length && !(globalTrips || []).length) {
+       applyAdminSummaryToCards(window.__adminSummary);
+       try { hideLoadingOverlay(); } catch (e) {}
+       if (typeof updateMessagesBadge === "function") updateMessagesBadge();
+       if (typeof checkLicenseNotifications === "function") checkLicenseNotifications();
+       if (typeof refreshScheduleBadge === "function") { try { refreshScheduleBadge(); } catch (eSch) {} }
+       return;
+   }
 
    globalVehicles.forEach(d=>{
       if(showAll || rowMatchesActiveSupplier(d, activeSap, activeOfficeKeys) || normalizeValue(d["رقم المورد"])===activeSap){
@@ -10897,13 +11374,175 @@ async function handleForgotPassword() {
     }
 }
 
-async function refreshFailedTripsStats() {
+
+/** عرض عدّاد القراءات: هذا الجهاز (محلي) + كل المستخدمين (تجميعي من usageStats) */
+async function showReadsCounter() {
+    const box = document.getElementById("readsCounterBox");
+    if (!box) return;
+    const inp = document.getElementById("rcDayInput");
+    const day = (inp && inp.value) ? inp.value : _rcDay();
+    if (inp && !inp.value) inp.value = day;
+    box.innerHTML = "⏳ جاري التحميل...";
+    try { await _rcFlush(true); } catch (e) {}
+    let remote = null, err = "";
+    try {
+        const d = await db.collection("usageStats").doc(day).get();
+        remote = d.exists ? (d.data() || {}) : {};
+    } catch (e) {
+        err = (e && e.code === "permission-denied")
+            ? "لا توجد صلاحية قراءة/كتابة على مجموعة usageStats في قواعد Firestore (أضفها لتجميع كل المستخدمين)."
+            : String((e && e.message) || e);
+    }
+
+    const roleLabel = function (r) {
+        const m = {
+            SA: "مدير النظام", SUPER: "مدير النظام", SUPER_ADMIN: "مدير النظام",
+            AD: "مشرف", ADMIN: "مشرف",
+            SUP: "مورد", SUPPLIER: "مورد",
+            DEL: "مفوض", DELEGATE: "مفوض"
+        };
+        return m[String(r || "").toUpperCase()] || r || "غير معروف";
+    };
+    const colLabel = function (c) {
+        const m = {
+            "data_trips": "بيانات الرحلات",
+            "data_vehicles": "بيانات السيارات",
+            "data_dues": "بيانات المستحقات",
+            "schedulePlans": "جدولة التشغيل",
+            "auditLog": "سجل العمليات",
+            "users": "حسابات المشرفين",
+            "suppliers": "حسابات الموردين",
+            "credentials": "بيانات الدخول",
+            "systemFiles": "ملفات النظام المرفوعة",
+            "notes": "ملاحظات الرحلات الفاشلة",
+            "system_meta": "إصدار/ميتا النظام",
+            "system_branches": "سجل الفروع",
+            "system_appSettings": "إعدادات التطبيق",
+            "licenseUpdates": "تحديثات الرخص",
+            "complaints": "الشكاوى والمقترحات",
+            "uploadedFiles_GLOBAL_MESSAGES": "الرسائل العامة",
+            "uploadedFiles": "ملفات مرفوعة",
+            "usageStats": "إحصائيات الاستخدام",
+            "dashboard_summary": "ملخص اللوحة",
+            "system": "إعدادات النظام"
+        };
+        // مفاتيح مركّبة أو أجزاء
+        if (m[c]) return m[c];
+        if (c && c.indexOf("data_trips") === 0) return "بيانات الرحلات";
+        if (c && c.indexOf("data_vehicles") === 0) return "بيانات السيارات";
+        if (c && c.indexOf("data_dues") === 0) return "بيانات المستحقات";
+        if (c && c.indexOf("uploadedFiles") === 0) return "ملفات/رسائل مرفوعة";
+        return c || "—";
+    };
+    const opLabel = function (op) {
+        const m = { get: "قراءة", set: "كتابة", update: "تحديث", delete: "حذف", query: "استعلام", list: "قائمة", add: "إضافة" };
+        return m[String(op || "").toLowerCase()] || op || "";
+    };
+    /** يترجم مفتاح التفصيل الخام إلى نص عربي مفهوم */
+    const prettyKey = function (raw) {
+        // أشكال شائعة:
+        // SA:data_dues|get|downloadAllData@L4334
+        // SA:data_trips|get|downloadAllData@L4334
+        try {
+            const s = String(raw || "");
+            const rolePart = s.split(":")[0] || "";
+            const rest = s.slice(rolePart.length + 1); // after first :
+            const bits = rest.split("|");
+            const col = bits[0] || "";
+            const op = bits[1] || "";
+            let caller = bits[2] || "";
+            // caller مثل downloadAllData@L4334
+            let fn = caller, line = "";
+            const at = caller.indexOf("@");
+            if (at >= 0) {
+                fn = caller.slice(0, at);
+                line = caller.slice(at + 1); // L4334
+            }
+            const fnAr = ({
+                downloadAllData: "تحميل كل البيانات",
+                downloadSupplierDataBySap: "تحميل بيانات المورد",
+                _loadSupplierDataImpl: "تحميل بيانات الدخول",
+                ensureAdminFullData: "تحميل تفصيلي عند الحاجة",
+                rebuildAndSaveDashboardSummary: "إعادة حساب الملخص",
+                exportNotesReport: "تقرير الملاحظات",
+                showReadsCounter: "عرض عدّاد القراءات",
+                loadScheduleItems: "تحميل الجدولة",
+                renderSchedulePanel: "شاشة الجدولة",
+                safeUploadTest: "رفع ملف",
+                loadAuditLog: "سجل العمليات",
+                refreshFailedTripsStats: "إحصاء ملاحظات الفشل"
+            })[fn] || fn;
+
+            let out = roleLabel(rolePart) + " ← " + colLabel(col);
+            if (op) out += " | " + opLabel(op);
+            if (fnAr) out += " | " + fnAr;
+            if (line) out += " (" + line + ")";
+            return out;
+        } catch (e) {
+            return String(raw || "");
+        }
+    };
+
+    const rows = function (obj) {
+        return Object.keys(obj).map(function (k) { return { k: k, n: obj[k] }; }).sort(function (a, b) { return b.n - a.n; });
+    };
+    const table = function (obj, limit, headerLabel, translateKeys) {
+        const r = rows(obj), tot = r.reduce(function (a, x) { return a + x.n; }, 0);
+        let h = '<div style="margin:6px 0; font-weight:bold;">الإجمالي: <span style="color:' + (tot >= 50000 ? '#c0392b' : '#075bb5') + ';">' + tot.toLocaleString("en-US") + '</span> من أصل 50,000 (حد الباقة المجانية)</div>';
+        h += '<div style="height:8px; background:#e9ecef; border-radius:4px; overflow:hidden; margin-bottom:6px;"><div style="height:100%; width:' + Math.min(100, tot / 500) + '%; background:' + (tot >= 50000 ? '#dc3545' : (tot >= 35000 ? '#ffc107' : '#28a745')) + ';"></div></div>';
+        h += '<div style="max-height:280px; overflow:auto;"><table style="width:100%; border-collapse:collapse; font-size:11px; direction:rtl; text-align:right;">';
+        h += '<tr style="background:#f1f3f5;"><th style="padding:4px 6px;">' + (headerLabel || "البند") + '</th><th style="padding:4px 6px;">القراءات</th><th style="padding:4px 6px;">النسبة</th></tr>';
+        r.slice(0, limit || 30).forEach(function (x) {
+            const label = translateKeys ? prettyKey(x.k) : x.k;
+            h += '<tr style="border-top:1px solid #eee;"><td style="padding:3px 6px; word-break:break-word;">' + sanitizeHTML(label) + '</td><td style="padding:3px 6px;"><b>' + x.n.toLocaleString("en-US") + '</b></td><td style="padding:3px 6px;">' + (tot ? Math.round(x.n * 100 / tot) : 0) + '%</td></tr>';
+        });
+        return h + '</table></div>';
+    };
+    const sumBy = function (obj, idx) {
+        const o = {};
+        Object.keys(obj).forEach(function (k) {
+            const role = k.split(":")[0], rest = k.slice(role.length + 1).split("|");
+            let g;
+            if (idx === "role") g = roleLabel(role);
+            else if (idx === "col") g = colLabel(rest[0] || k);
+            else g = k; // raw for detail, translated in table
+            o[g] = (o[g] || 0) + obj[k];
+        });
+        return o;
+    };
+
+    let h = '<div style="font-weight:bold; margin-bottom:6px; color:#075bb5;">كل المستخدمين — يوم ' + sanitizeHTML(day) + '</div>';
+    h += '<div style="font-size:11px; color:#666; margin-bottom:8px; line-height:1.6;">التوقيت حسب حصة Firebase (توقيت المحيط الهادئ). الحد اليومي للباقة المجانية: <b>50,000</b> قراءة.<br>كل صف = عدد مرات قراءة وثائق من قاعدة البيانات.</div>';
+    if (err) h += '<div style="color:#c0392b; margin-bottom:8px;">' + sanitizeHTML(err) + '</div>';
+    else if (!remote || !remote.cols) h += '<div style="color:#666;">لا توجد بيانات مجمّعة لهذا اليوم بعد. استخدم النظام خلال اليوم ثم أعد العرض.</div>';
+    else {
+        const cols = {}; Object.keys(remote.cols).forEach(function (k) { cols[k] = Number(remote.cols[k]) || 0; });
+        h += '<div style="font-size:12px; font-weight:bold; color:#333; margin-top:4px;">① حسب نوع المستخدم:</div>' + table(sumBy(cols, "role"), 10, "نوع المستخدم", false);
+        h += '<div style="font-size:12px; font-weight:bold; color:#333; margin-top:10px;">② حسب مجموعة البيانات:</div>' + table(sumBy(cols, "col"), 20, "مجموعة البيانات", false);
+        h += '<div style="font-size:12px; font-weight:bold; color:#333; margin-top:10px;">③ التفصيل (من فعل ماذا):</div>' + table(cols, 50, "التفصيل", true);
+        h += '<div style="font-size:10px; color:#888; margin-top:8px; line-height:1.5; background:#f8f9fa; padding:8px; border-radius:8px;">'
+            + '<b>كيف تقرأ التفصيل؟</b><br>'
+            + 'مثال: «مدير النظام ← بيانات المستحقات | قراءة | تحميل كل البيانات (L4334)»<br>'
+            + 'يعني: حساب الإدارة نفّذ قراءة على مجموعة المستحقات عبر دالة تحميل البيانات الكاملة (رقم السطر في الكود للمطور).'
+            + '</div>';
+    }
+    if (day === _rcDay()) {
+        h += '<div style="font-weight:bold; margin:12px 0 4px; color:#075bb5;">هذا الجهاز فقط (اليوم)</div>' + table(_RC.data, 25, "المصدر على هذا الجهاز", true);
+    }
+    box.innerHTML = h;
+}
+
+
+let _notesStatsCache = { t: 0, snap: null };
+async function refreshFailedTripsStats(force) {
     let countEl = document.getElementById("failedNotesCount");
     let atEl = document.getElementById("failedNotesLastAt");
     let supEl = document.getElementById("failedNotesLastSupplier");
     if (!countEl) return;
     try {
-        let snap = await db.collection("notes").get();
+        let snap;
+        if (!force && _notesStatsCache.snap && Date.now() - _notesStatsCache.t < 5 * 60 * 1000) snap = _notesStatsCache.snap;
+        else { snap = await db.collection("notes").get(); _notesStatsCache = { t: Date.now(), snap: snap }; }
         let count = snap.size;
         countEl.textContent = String(count);
         let latest = null;
@@ -10948,120 +11587,92 @@ async function refreshFailedTripsStats() {
 
 async function exportNotesReport() {
     let btn = document.querySelector("button[onclick='exportNotesReport()']");
-    let originalText = btn.innerText;
-    btn.innerText = "⏳ جاري تجهيز التقرير...";
-    btn.disabled = true;
-
+    let originalText = btn ? btn.innerText : "";
+    if (btn) { btn.innerText = "⏳ جاري تجهيز التقرير..."; btn.disabled = true; }
     try {
-        if (!globalTrips || globalTrips.length === 0) {
-            showAlert("لا توجد رحلات محملة حالياً لاستخراج التقرير. يرجى الانتظار حتى يكتمل التحميل.");
-            btn.innerText = originalText;
-            btn.disabled = false;
-            return;
-        }
-
+        let notesSnap = null;
+        try { notesSnap = await db.collection("notes").get(); } catch (eN) { console.warn(eN); }
         let dataToExport = [];
-        
-        globalTrips.forEach(t => {
-            if (t.note) {
-                let shiftDate = onlyDate(t["وقت الوردية"] || t["التاريخ"]);
-                let sapStr = normalizeValue(t["رقم المورد"]);
-                let supData = globalSupplierDataMap.get(sapStr);
-                let phone = supData ? supData.phone : "";
-                
-                let n = t.note;
+        let tripsById = {};
+        if (globalTrips && globalTrips.length) {
+            globalTrips.forEach(t => { if (t && t.id) tripsById[t.id] = t; });
+        }
+        if (notesSnap && !notesSnap.empty) {
+            notesSnap.forEach(doc => {
+                let nd = doc.data() || {};
+                let n = String(nd.note || "");
+                if (!n) return;
+                let t = tripsById[doc.id] || null;
+                let shiftDate = t ? onlyDate(t["وقت الوردية"] || t["التاريخ"]) : "";
+                let sapStr = normalizeValue((t && t["رقم المورد"]) || nd.supplierSap || "");
+                let supData = (globalSupplierDataMap && globalSupplierDataMap.get) ? globalSupplierDataMap.get(sapStr) : null;
+                let phone = supData ? (supData.phone || "") : "";
                 let noteType = n.includes("[حضور سيارة بديلة]") ? "حضور سيارة بديلة" : (n.includes("[السيارة حضرت بنفسها]") ? "السيارة حضرت بنفسها" : "غير محدد");
-                
-                let altPlate = "";
-                let plateMatch = n.match(/اللوحة:\s*([^|]+)/);
-                if(plateMatch) altPlate = plateMatch[1].trim();
-
-                let noteText = "";
-                let noteMatch = n.match(/ملاحظة:\s*([^|]+)/);
-                if(noteMatch) noteText = noteMatch[1].trim();
-
-                let addedDate = "";
-                let addMatch = n.match(/تاريخ الإضافة:\s*([^)|]+)/);
-                if(addMatch) addedDate = addMatch[1].trim();
-
-                let updatedDate = "";
-                let updMatch = n.match(/تاريخ التحديث:\s*([^)|]+)/);
-                if(updMatch) updatedDate = updMatch[1].trim();
-                
-                let row = {
+                let altPlate = ((n.match(/اللوحة:\s*([^|]+)/) || [])[1] || "").trim();
+                let noteText = ((n.match(/ملاحظة:\s*([^|]+)/) || [])[1] || "").trim();
+                let addedDate = ((n.match(/تاريخ الإضافة:\s*([^)|]+)/) || [])[1] || "").trim();
+                let updatedDate = ((n.match(/تاريخ التحديث:\s*([^)|]+)/) || [])[1] || "").trim();
+                dataToExport.push({
                     "التاريخ": shiftDate,
-                    "الوردية": t["الوردية"] || t["وردية"] || t["وقت الوردية"] || "",
-                    "رقم المورد": t["رقم المورد"] || "",
+                    "الوردية": t ? (t["الوردية"] || t["وردية"] || t["وقت الوردية"] || "") : "",
+                    "رقم المورد": sapStr || "",
+                    "اسم المورد": (t ? (t["اسم المورد"] || "") : "") || (nd.supplierName || ""),
                     "رقم هاتف المورد": phone,
                     "(نوع التبرير)": noteType,
                     "(اللوحة البديلة)": altPlate,
                     "(تفاصيل الملاحظة)": noteText,
                     "(تاريخ الإضافة)": addedDate,
                     "(تاريخ التحديث)": updatedDate,
-                    
+                    "كود الحافلة": t ? (t["كود الحافلة"] || t["كود"] || "") : "",
+                    "RFID كود": t ? (t["RFID كود"] || t["كود RFID"] || t["RFID"] || "") : "",
+                    "رقم اللوحات": t ? (t["رقم اللوحات"] || t["رقم اللوحة"] || "") : "",
+                    "وصف الحافلة": t ? (t["وصف الحافلة"] || "") : "",
+                    "وصف الخط": t ? (t["وصف الخط"] || t["اسم الخط"] || t["خط السير"] || "") : "",
+                    "المنطقة المركز": t ? (t["المنطقة المركز"] || t["المنطقة/المركز"] || t["المنطقة"] || t["الفرع"] || "") : "",
+                    "مشرف التشغيل": t ? (t["مشرف التشغيل"] || "") : "",
+                    "اسم السائق": t ? (t["اسم السائق"] || "") : "",
+                    "نص الملاحظة الكامل": n
+                });
+            });
+        } else if (globalTrips && globalTrips.length) {
+            globalTrips.forEach(t => {
+                if (!t.note) return;
+                let n = t.note;
+                dataToExport.push({
+                    "التاريخ": onlyDate(t["وقت الوردية"] || t["التاريخ"]),
+                    "الوردية": t["الوردية"] || t["وردية"] || t["وقت الوردية"] || "",
+                    "رقم المورد": t["رقم المورد"] || "",
+                    "رقم هاتف المورد": (globalSupplierDataMap.get(normalizeValue(t["رقم المورد"])) || {}).phone || "",
+                    "(نوع التبرير)": n.includes("[حضور سيارة بديلة]") ? "حضور سيارة بديلة" : (n.includes("[السيارة حضرت بنفسها]") ? "السيارة حضرت بنفسها" : "غير محدد"),
+                    "(اللوحة البديلة)": ((n.match(/اللوحة:\s*([^|]+)/) || [])[1] || "").trim(),
+                    "(تفاصيل الملاحظة)": ((n.match(/ملاحظة:\s*([^|]+)/) || [])[1] || "").trim(),
                     "كود الحافلة": t["كود الحافلة"] || t["كود"] || "",
-                    "RFID كود": t["RFID كود"] || t["كود RFID"] || t["RFID"] || "",
-                    "رقم اللوحات": t["رقم اللوحات"] || t["رقم اللوحة"] || "",
-                    "وصف الحافلة": t["وصف الحافلة"] || "",
-                    "وصف الخط": t["وصف الخط"] || t["اسم الخط"] || t["خط السير"] || "",
-                    "المنطقة المركز": t["المنطقة المركز"] || t["المنطقة/المركز"] || t["المنطقة"] || t["الفرع"] || "",
-                    "مشرف التشغيل": t["مشرف التشغيل"] || "",
-                    "اسم السائق": t["اسم السائق"] || ""
-                };
-
-                let excludedKeys = ["fileId", "fileName", "uploadedAt", "id", "note", "noteUpdatedAt", "sortDate",
-                 "التاريخ", "الوردية", "وردية", "وقت الوردية", "رقم المورد",
-                 "كود الحافلة", "كود", "كود FID", "RFID كود", "كود RFID", "RFID", "رقم اللوحات", "رقم اللوحة",
-                 "وصف الحافلة", "وصف الخط", "اسم الخط", "خط السير",
-                 "المنطقة المركز", "المنطقة/المركز", "المنطقة", "الفرع", "مشرف التشغيل", "اسم السائق"];
-
-                for(let k in t) {
-                    if(!excludedKeys.includes(k)) {
-                        row[k] = t[k];
-                    }
-                }
-                
-                dataToExport.push(row);
-            }
-        });
-
-        if (dataToExport.length === 0) {
+                    "رقم اللوحات": t["رقم اللوحات"] || t["رقم اللوحة"] || ""
+                });
+            });
+        }
+        if (!dataToExport.length) {
             showAlert("لا توجد أي ملاحظات أو تبريرات مسجلة حتى الآن من قبل الموردين.");
-            btn.innerText = originalText;
-            btn.disabled = false;
+            if (btn) { btn.innerText = originalText; btn.disabled = false; }
             return;
         }
-
         const ws = XLSX.utils.json_to_sheet(dataToExport);
-        styleExcelSheet(ws, dataToExport);
+        if (typeof styleExcelSheet === "function") styleExcelSheet(ws, dataToExport);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "تقرير الملاحظات");
-
         let d = new Date();
-        let timeStamp = `${d.getDate()}-${d.getMonth()+1}-${d.getFullYear()}`;
-        XLSX.writeFile(wb, `Notes_Report_${timeStamp}.xlsx`);
-
-        btn.innerText = "✅ تم التحميل بنجاح";
-        setTimeout(() => {
-            btn.innerText = originalText;
-            btn.disabled = false;
-        }, 3000);
-
+        XLSX.writeFile(wb, "Notes_Report_" + d.getDate() + "-" + (d.getMonth()+1) + "-" + d.getFullYear() + ".xlsx");
+        if (btn) {
+            btn.innerText = "✅ تم التحميل بنجاح";
+            setTimeout(() => { btn.innerText = originalText; btn.disabled = false; }, 3000);
+        }
     } catch (error) {
         console.error(error);
-        showAlert("❌ حدث خطأ أثناء استخراج التقرير: " + error.message);
-        btn.innerText = originalText;
-        btn.disabled = false;
+        showAlert("❌ حدث خطأ أثناء استخراج التقرير: " + (error.message || error));
+        if (btn) { btn.innerText = originalText; btn.disabled = false; }
     }
 }
 
-
-
-/**
- * فحص خفيف (ذاكرة فقط): إجمالي المستحقات المرفوعة مقابل ما يظهر للموردين المسجّلين.
- * يدعم فلتر الفترة، إخفاء النتائج، وتصدير Excel للمشكلات.
- * آخر نتيجة تُحفظ في window.__duesGapLastReport للتصدير.
- */
 function hideDuesVisibilityGap() {
     let outEl = document.getElementById("duesDiagResult");
     if (outEl) {
@@ -11095,7 +11706,11 @@ function populateDuesDiagPeriods() {
     if (prev && list.indexOf(prev) >= 0) sel.value = prev;
 }
 
-function diagnoseDuesVisibilityGap() {
+async function diagnoseDuesVisibilityGap() {
+    if (typeof ensureAdminFullData === "function") {
+        await ensureAdminFullData("تشخيص المستحقات");
+    }
+
     let outEl = document.getElementById("duesDiagResult");
     if (!outEl) return;
     outEl.style.display = "block";
@@ -12596,8 +13211,11 @@ function scheduleRowsFromVehicles(vehicles, sap, owner, office) {
     });
 }
 
-function downloadScheduleTemplateAll() {
+async function downloadScheduleTemplateAll() {
     try {
+        if (typeof ensureAdminFullData === "function") {
+            await ensureAdminFullData("قالب الجدولة");
+        }
         let vehicles = globalVehicles || [];
         if (!vehicles.length) {
             showAlert("لا توجد سيارات محمّلة. افتح بيانات السيارات أو ارفع ملف السيارات أولاً.");
@@ -12647,8 +13265,11 @@ function downloadScheduleTemplateAll() {
     }
 }
 
-function downloadScheduleTemplateForSupplier(sapKey) {
+async function downloadScheduleTemplateForSupplier(sapKey) {
     try {
+        if (typeof ensureAdminFullData === "function") {
+            await ensureAdminFullData("قالب جدولة مورد");
+        }
         let sap = normalizeValue(sapKey || "");
         if (!sap) { showAlert("رقم ساب غير صالح."); return; }
         let sup = (globalSupplierDataMap && globalSupplierDataMap.get(sap)) || null;
