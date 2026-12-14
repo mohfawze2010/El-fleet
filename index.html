@@ -2886,10 +2886,31 @@ function renderAnalysisDues(body) {
             <tbody>${rows}</tbody></table></div>`;
 }
 
-function openAnalysisPanel() {
+async function openAnalysisPanel() {
     if (currentRole !== "admin" && currentRole !== "super_admin" && currentRole !== "supplier") return;
     if (maintBlock("trips", maintMsgPlain())) return;
     const isSupRole = (currentRole === "supplier");
+    // الإدارة: التحليل يحتاج البيانات التفصيلية — تحميل عند الحاجة فقط (مرة واحدة ثم من الذاكرة)
+    if (!isSupRole && typeof ensureAdminFullData === "function") {
+        // إن لم تكن الرحلات في الذاكرة: تجاهل الكاش الفارغ واجلب من السيرفر
+        if (!(globalTrips || []).length) {
+            window.__adminFullDataPromise = null;
+        }
+        const needForce = !(globalTrips || []).length;
+        const ok = await ensureAdminFullData("شاشة التحليل", needForce);
+        if (!ok) {
+            showAlert("تعذر تحميل بيانات التحليل. حاول مرة أخرى.");
+            return;
+        }
+        if (!(globalTrips || []).length) {
+            showAlert("تم الاتصال لكن لم يُرجع السيرفر رحلات.\nتحقق من رفع ملفات الرحلات أو صلاحية القراءة على data_trips.");
+        }
+    }
+    const tripCount = (globalTrips || []).length;
+    const vehCount = (globalVehicles || []).length;
+    if (!isSupRole && tripCount === 0 && vehCount === 0) {
+        showAlert("لا توجد بيانات رحلات/سيارات محمّلة للتحليل.\nتأكد من رفع ملفات البيانات، أو جرّب من تبويب البيانات ثم أعد فتح التحليل.");
+    }
     activePanel = "تحليل";
     document.getElementById("popupBox").style.display = "flex";
     history.pushState(null, null, "#analysis");
@@ -2911,7 +2932,23 @@ function openAnalysisPanel() {
     const brList = Array.from(brs).sort((a, b) => a.localeCompare(b, "ar"));
     const supList = Array.from(sups.entries()).sort((a, b) => a[1].localeCompare(b[1], "ar"));
 
-    window.__anaF = { from: (document.getElementById("globalFromDate") || {}).value || "", to: (document.getElementById("globalToDate") || {}).value || "", branch: "", sap: "", view: isSupRole ? "code" : "sup", kind: "trips", period: "", service: "" };
+    // لا ننسخ تواريخ اللوحة تلقائياً إذا كانت ستُفرّغ التحليل — نبدأ بدون فلتر تاريخ ثم المستخدم يضيّق
+    let gFrom = (document.getElementById("globalFromDate") || {}).value || "";
+    let gTo = (document.getElementById("globalToDate") || {}).value || "";
+    // إن وُجدت رحلات لكن الفلتر الزمني العام ضيق جداً، نفتح التحليل بدون تاريخ ليظهر الكل
+    let useFrom = gFrom, useTo = gTo;
+    if (!isSupRole && tripCount > 0 && (gFrom || gTo)) {
+        let hit = 0;
+        for (let i = 0; i < globalTrips.length && hit < 1; i++) {
+            let x = globalTrips[i];
+            let date = onlyDate(x["وقت الوردية"] || x["التاريخ"]);
+            if ((gFrom && date < gFrom) || (gTo && date > gTo)) continue;
+            let status = String(x["حالة الرحلة"] || x["الحالة"] || "").trim();
+            if (status === "رحلة ناجحة" || status === "رحلة فاشلة") hit++;
+        }
+        if (hit === 0) { useFrom = ""; useTo = ""; }
+    }
+    window.__anaF = { from: useFrom, to: useTo, branch: "", sap: "", view: isSupRole ? "code" : "sup", kind: "trips", period: "", service: "" };
     const svcSet = new Set();
     (globalVehicles || []).forEach(v => { let t = String(v["نوع الخدمة"] || v["الخدمة"] || "").trim(); if (t) svcSet.add(t); });
     (globalDues || []).forEach(d => { let t = getDuesServiceType(d); if (t) svcSet.add(t); });
@@ -3127,7 +3164,11 @@ function renderAnalysisView() {
     const opt = (v, tx) => `<option value="${v}" ${sortKey === v ? "selected" : ""}>${tx}</option>`;
 
     body.innerHTML = `${tiles}
-        <h4 style="margin:6px 0;">${tripMode ? "📊 نسبة النجاح والفشل لكل " + unitWord + " (أعلى 15)" : "🏢 نسبة الحضور الإلكتروني واليدوي لكل " + unitWord + " (أعلى 15)"}</h4>
+        <h4 style="margin:6px 0 6px;">📉 المنحنى الزمني (حسب اليوم)</h4>
+        ${_anaLineChart(A.days)}
+        ${_anaTopDays(A.days, "manual", "حضور يدوي", "#d9730d")}
+        ${_anaTopDays(A.days, "failed", "رحلات فاشلة", "#dc3545")}
+        <h4 style="margin:14px 0 6px;">${tripMode ? "📊 نسبة النجاح والفشل لكل " + unitWord + " (أعلى 15)" : "🏢 نسبة الحضور الإلكتروني واليدوي لكل " + unitWord + " (أعلى 15)"}</h4>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
             <select onchange="window.__anaSort=this.value;renderAnalysisView();" style="flex:1;min-width:160px;padding:6px;border:1px solid #ccc;border-radius:6px;">
                 ${opt("manual", "ترتيب: الأعلى نسبة حضور يدوي")}${opt("elec", "ترتيب: الأعلى نسبة حضور إلكتروني")}${opt("failed", "ترتيب: الأعلى نسبة فشل")}${opt("success", "ترتيب: الأعلى نسبة نجاح")}
@@ -3135,10 +3176,6 @@ function renderAnalysisView() {
             <span style="font-size:11px;color:#666;"><span style="color:${C.aCol};">■</span> ${C.aName} <span style="color:${C.bCol};">■</span> ${C.bName}</span>
         </div>
         ${bars || "<p style='font-size:12px;color:#888;'>لا توجد بيانات.</p>"}
-        <h4 style="margin:14px 0 6px;">📉 المنحنى الزمني (حسب اليوم)</h4>
-        ${_anaLineChart(A.days)}
-        ${_anaTopDays(A.days, "manual", "حضور يدوي", "#d9730d")}
-        ${_anaTopDays(A.days, "failed", "رحلات فاشلة", "#dc3545")}
         <h4 style="margin:14px 0 6px;">📋 تفصيل ${isCode ? "الأكواد" : "الموردين"} (${tbl.length})</h4>
         <input type="text" id="anaQ" placeholder="${isCode ? "🔍 بحث بالكود أو الخط أو الفرع أو اللوحة" : "🔍 بحث باسم/رقم المورد"}" value="${sanitizeHTML(window.__anaQuery || "")}" oninput="window.__anaQuery=this.value;clearTimeout(window.__anaT);window.__anaT=setTimeout(function(){renderAnalysisView();var e=document.getElementById('anaQ');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}},350);" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;margin-bottom:6px;">
         <div style="overflow-x:auto;max-height:380px;overflow-y:auto;border:1px solid #eee;border-radius:8px;">
@@ -4934,10 +4971,12 @@ async function rebuildAndSaveDashboardSummary() {
     }
 }
 window.__adminFullDataPromise = null;
-async function ensureAdminFullData(reason) {
+async function ensureAdminFullData(reason, forceNetwork) {
     if (!(currentRole === "admin" || currentRole === "super_admin")) return true;
-    if ((globalVehicles || []).length + (globalTrips || []).length + (globalDues || []).length > 0) return true;
-    if (window.__adminFullDataPromise) return window.__adminFullDataPromise;
+    // عندنا رحلات فعلية في الذاكرة → جاهز
+    if (!forceNetwork && (globalTrips || []).length > 0) return true;
+    // بيانات جزئية بدون رحلات (أو كاش فاضي سابقًا) → نكمّل التحميل
+    if (window.__adminFullDataPromise && !forceNetwork) return window.__adminFullDataPromise;
     window.__adminFullDataPromise = (async function () {
         try {
             showLoadingOverlay("جاري تحميل البيانات التفصيلية" + (reason ? " (" + reason + ")" : "") + "...");
@@ -4948,13 +4987,25 @@ async function ensureAdminFullData(reason) {
                 let metaDoc = await db.collection("system").doc("meta").get();
                 serverVersion = metaDoc.exists ? (metaDoc.data().version || 0) : 0;
             } catch (e) {}
-            let bundle = null;
-            try { bundle = await idbGet(cachePrefix + "bundle"); } catch (e) {}
-            if (serverVersion > 0 && bundle && bundle.v === serverVersion && bundle.vehicles && bundle.trips && bundle.dues) {
-                globalVehicles = bundle.vehicles;
-                globalTrips = bundle.trips;
-                globalDues = bundle.dues;
-            } else {
+            let usedCache = false;
+            if (!forceNetwork) {
+                try {
+                    let bundle = await idbGet(cachePrefix + "bundle");
+                    // مهم: المصفوفة الفارغة [] تُعتبر truthy في JS وكانت تمنع التحميل الحقيقي
+                    let hasData = bundle && bundle.v === serverVersion
+                        && Array.isArray(bundle.trips) && bundle.trips.length > 0
+                        && Array.isArray(bundle.vehicles) && Array.isArray(bundle.dues);
+                    if (serverVersion > 0 && hasData) {
+                        globalVehicles = bundle.vehicles;
+                        globalTrips = bundle.trips;
+                        globalDues = bundle.dues;
+                        usedCache = true;
+                        setLoadProgress(70, "تم التحميل من الكاش المحلي");
+                    }
+                } catch (e) {}
+            }
+            if (!usedCache || !(globalTrips || []).length) {
+                setLoadProgress(30, "جاري التحميل من السيرفر...");
                 const [v, t, d] = await Promise.all([
                     downloadAllData("vehicles"),
                     downloadAllData("trips"),
@@ -4963,9 +5014,12 @@ async function ensureAdminFullData(reason) {
                 globalVehicles = v || [];
                 globalTrips = t || [];
                 globalDues = d || [];
-                try {
-                    await idbSet(cachePrefix + "bundle", { v: serverVersion, vehicles: globalVehicles, trips: globalTrips, dues: globalDues });
-                } catch (eC) {}
+                // لا نحفظ كاش فارغ حتى لا نمنع التحميل لاحقًا
+                if ((globalTrips.length + globalVehicles.length + globalDues.length) > 0) {
+                    try {
+                        await idbSet(cachePrefix + "bundle", { v: serverVersion, vehicles: globalVehicles, trips: globalTrips, dues: globalDues });
+                    } catch (eC) {}
+                }
             }
             try {
                 const notesSnap = await _adminColCached("notes");
@@ -4983,6 +5037,7 @@ async function ensureAdminFullData(reason) {
             } catch (eS) {}
             dataLoaded = true;
             hideLoadingOverlay();
+            console.log("[ensureAdminFullData]", reason || "", "trips=", (globalTrips||[]).length, "vehicles=", (globalVehicles||[]).length, "dues=", (globalDues||[]).length);
             return true;
         } catch (e) {
             hideLoadingOverlay();
@@ -9571,16 +9626,33 @@ async function _loadSupplierDataImpl(){
    let branchSet = new Set();
    let serviceTypeSet = new Set();
    let branchesByService = new Map();
+
+   // أدمن بدون بيانات تفصيلية: غذِّ الفروع من الملخص أو سجل الفروع حتى لا يظهر «غير محدد»
+   if ((currentRole === "admin" || currentRole === "super_admin")
+       && !(globalVehicles || []).length && !(globalTrips || []).length) {
+       if (window.__adminSummary && window.__adminSummary.byBranch) {
+           Object.keys(window.__adminSummary.byBranch).forEach(function(br) {
+               if (br && br !== "_غير محدد") branchSet.add(br);
+           });
+       }
+       if (typeof branchRegistry !== "undefined" && branchRegistry && branchRegistry.length) {
+           branchRegistry.forEach(function(br) {
+               let n = (br && (br.name || br.label || br.id)) ? String(br.name || br.label || br.id).trim() : "";
+               if (n) branchSet.add(n);
+           });
+       }
+   }
    
    // 1) خرائط + أنواع الخدمة من السيارات
    globalVehicles.forEach(d => { 
        if(showAll || normalizeValue(d["رقم المورد"])===activeSap || rowMatchesActiveSupplier(d, activeSap, activeOfficeKeys)){ 
-           let plate = normalizeValue(d["رقم اللوحة"]);
+           let plate = normalizeValue(d["رقم اللوحة"] || d["رقم اللوحات"]);
            let code = normalizeValue(d["كود الحافلة"] || d["كود"]);
-           let vBranch = String(d["الفرع"] || "").trim();
+           let vBranch = String(d["الفرع"] || d["فرع"] || d["branch"] || d["Branch"] || d["المنطقة"] || d["المنطقة المركز"] || "").trim();
            if (vBranch) {
                if (plate) globalVehicleToBranch.set(plate, vBranch);
                if (code) globalVehicleToBranch.set(code, vBranch);
+               branchSet.add(vBranch);
            }
            let sType = String(d["نوع الخدمة"] || d["الخدمة"] || "").trim();
            if(sType) {
@@ -9616,19 +9688,29 @@ async function _loadSupplierDataImpl(){
        if(showAll || normalizeValue(d["رقم المورد"])===activeSap || rowMatchesActiveSupplier(d, activeSap, activeOfficeKeys)){ 
            let sType = String(d["نوع الخدمة"] || d["الخدمة"] || "").trim();
            if (!serviceAllows(sType)) return;
-           if (d["الفرع"]) branchSet.add(String(d["الفرع"]).trim()); 
+           let b = (typeof resolveRowBranch === "function") ? resolveRowBranch(d) : String(d["الفرع"] || d["فرع"] || "").trim();
+           if (b) branchSet.add(b);
        } 
    });
    globalTrips.forEach(d => { 
        if(showAll || rowMatchesActiveSupplier(d, activeSap, activeOfficeKeys)){ 
            let sType = String(d["نوع الخدمة"] || d["الخدمة"] || "").trim();
            if (!sType) {
-               let tripPlate = normalizeValue(d["رقم اللوحة"]);
+               let tripPlate = normalizeValue(d["رقم اللوحة"] || d["رقم اللوحات"]);
                let tripCode = normalizeValue(d["كود الحافلة"] || d["كود"]);
                sType = globalVehicleToServiceType.get(tripPlate) || globalVehicleToServiceType.get(tripCode) || "";
            }
            if (!serviceAllows(sType)) return;
-           if(d["الفرع"]) branchSet.add(String(d["الفرع"]).trim()); 
+           let b = (typeof resolveRowBranch === "function") ? resolveRowBranch(d) : String(d["الفرع"] || d["فرع"] || "").trim();
+           if (!b) {
+               // رحلة بدون فرع: حاول من خريطة السيارات
+               let tripPlate = normalizeValue(d["رقم اللوحة"] || d["رقم اللوحات"]);
+               let tripCode = normalizeValue(d["كود الحافلة"] || d["كود"]);
+               if (typeof globalVehicleToBranch !== "undefined") {
+                   b = (tripPlate && globalVehicleToBranch.get(tripPlate)) || (tripCode && globalVehicleToBranch.get(tripCode)) || "";
+               }
+           }
+           if (b) branchSet.add(String(b).trim());
        } 
    });
 
@@ -9702,7 +9784,38 @@ async function _loadSupplierDataImpl(){
          + '<button type="button" onclick="clearBranchSelection()">مسح</button>'
          + '</div></div></div>';
    } else if(branchesArr.length === 1) { branchHtml = `الفرع: ${branchesArr[0]}`; } 
-   else { branchHtml = "الفرع: غير محدد"; }
+   else {
+       // أدمن بملخص فقط (بدون بيانات تفصيلية بعد): اعرض فروع الملخص بدل «غير محدد»
+       let sumBr = (window.__adminSummary && window.__adminSummary.byBranch) ? Object.keys(window.__adminSummary.byBranch).filter(function(k){ return k && k !== "_غير محدد"; }) : [];
+       if ((currentRole === "admin" || currentRole === "super_admin") && sumBr.length) {
+           branchesArr = sumBr.slice().sort(function(a,b){ return String(a).localeCompare(String(b), "ar"); });
+           if (branchesArr.length > 1) {
+               let selectedSet = new Set((activeBranches || []).map(function(x){ return normalizeBranchName(x); }));
+               let checks = branchesArr.map(function(b) {
+                   let sel = selectedSet.has(normalizeBranchName(b)) ? " checked" : "";
+                   return '<label><input type="checkbox" class="branch-cb" value="'+sanitizeHTML(b)+'"'+sel+' onchange="onBranchCheckboxChange()"> '+sanitizeHTML(b)+'</label>';
+               }).join("");
+               let btnLabel = getActiveBranchesLabel();
+               branchHtml = '<div class="branch-multi-wrap">'
+                 + '<button type="button" class="branch-multi-btn" id="branchMultiBtn" onclick="toggleBranchDropdown(event)">الفرع: '+sanitizeHTML(btnLabel)+' ▾</button>'
+                 + '<div class="branch-multi-drop" id="branchMultiDrop">'
+                 + checks
+                 + '<div class="branch-multi-actions">'
+                 + '<button type="button" onclick="selectAllBranches()">الكل</button>'
+                 + '<button type="button" onclick="clearBranchSelection()">مسح</button>'
+                 + '</div></div></div>';
+           } else {
+               branchHtml = "الفرع: " + sanitizeHTML(branchesArr[0]);
+           }
+       } else if ((currentRole === "admin" || currentRole === "super_admin")) {
+           branchHtml = "الفرع: كل الفروع";
+       } else if (currentRole === "supplier" && ((globalVehicles || []).length || (globalTrips || []).length || (globalDues || []).length)) {
+           // مورد له بيانات لكن حقل الفرع فاضي في الصفوف
+           branchHtml = "الفرع: كل الفروع";
+       } else {
+           branchHtml = "الفرع: غير محدد";
+       }
+   }
    document.getElementById("showBranchContainer").innerHTML = branchHtml;
    if (window.__branchDropOpen) { let _bd = document.getElementById("branchMultiDrop"); if (_bd) _bd.classList.add("open"); }
 
@@ -9724,7 +9837,13 @@ async function _loadSupplierDataImpl(){
    } else if(servicesArr.length === 1) { 
        serviceHtml = `الخدمة: ${servicesArr[0]}`; 
    } else { 
-       serviceHtml = "الخدمة: غير محدد"; 
+       if (currentRole === "admin" || currentRole === "super_admin") {
+           serviceHtml = "الخدمة: كل الخدمات";
+       } else if (currentRole === "supplier" && ((globalVehicles || []).length || (globalTrips || []).length)) {
+           serviceHtml = "الخدمة: كل الخدمات";
+       } else {
+           serviceHtml = "الخدمة: غير محدد";
+       }
    }
    document.getElementById("showServiceTypeContainer").innerHTML = serviceHtml;
 
@@ -10363,11 +10482,12 @@ function normalizeBranchName(b) {
 /** هل فرع الصف يطابق الفرع المختار؟ */
 
 function resolveRowBranch(d) {
-    let b = String((d && (d["الفرع"] || d["فرع"])) || "").trim();
+    if (!d) return "";
+    let b = String(d["الفرع"] || d["فرع"] || d["branch"] || d["Branch"] || d["المنطقة المركز"] || d["المنطقة/المركز"] || d["المنطقة"] || "").trim();
     if (b) return b;
-    let plate = normalizeValue(d["رقم اللوحة"]);
+    let plate = normalizeValue(d["رقم اللوحة"] || d["رقم اللوحات"]);
     let code = normalizeValue(d["كود الحافلة"] || d["كود"] || d["Bus Trip Code"]);
-    if (typeof globalVehicleToBranch !== "undefined") {
+    if (typeof globalVehicleToBranch !== "undefined" && globalVehicleToBranch) {
         if (plate && globalVehicleToBranch.has(plate)) return globalVehicleToBranch.get(plate);
         if (code && globalVehicleToBranch.has(code)) return globalVehicleToBranch.get(code);
     }
