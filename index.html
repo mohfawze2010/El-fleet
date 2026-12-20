@@ -2468,6 +2468,22 @@ function changeBranch(val) {
     try { if (typeof applyAppBranding === "function") applyAppBranding(); } catch(e){}
     applyGlobalFilter();
 }
+// اختيار أكثر من نوع خدمة: تُخزَّن الأنواع المختارة في activeServiceType مفصولة بهذا الفاصل (فارغ = كل الخدمات)
+const _SVC_SEP = "\u0001";
+function _svcList() { return activeServiceType ? String(activeServiceType).split(_SVC_SEP).filter(Boolean) : []; }
+function _svcLabel() { return _svcList().join(" + "); }
+function svcOk(sType) { return !activeServiceType || _svcList().indexOf(sType) >= 0; }
+function onServiceCheckboxChange(el) {
+    let cur = _svcList();
+    if (!el.value) { cur = []; }
+    else {
+        let i = cur.indexOf(el.value);
+        if (el.checked && i < 0) cur.push(el.value);
+        if (!el.checked && i >= 0) cur.splice(i, 1);
+    }
+    window.__svcDropOpen = true;
+    changeServiceType(cur.join(_SVC_SEP));
+}
 function changeServiceType(val) {
     activeServiceType = (val || "").trim();
     window.__serviceTypeUserSet = true;
@@ -2537,7 +2553,7 @@ function toggleBranchDropdown(ev) {
 function toggleServiceDropdown(ev) {
     if (ev) { ev.preventDefault(); ev.stopPropagation(); }
     let drop = document.getElementById("serviceMultiDrop");
-    if (drop) drop.classList.toggle("open");
+    if (drop) { drop.classList.toggle("open"); window.__svcDropOpen = drop.classList.contains("open"); }
 }
 function onServiceRadioChange(val) {
     let drop = document.getElementById("serviceMultiDrop");
@@ -2548,7 +2564,7 @@ document.addEventListener("click", function(e) {
     let wrap = document.getElementById("serviceMultiWrap");
     let drop = document.getElementById("serviceMultiDrop");
     if (!wrap || !drop) return;
-    if (!wrap.contains(e.target)) drop.classList.remove("open");
+    if (!wrap.contains(e.target)) { drop.classList.remove("open"); window.__svcDropOpen = false; }
 });
 function onBranchCheckboxChange() {
     let boxes = document.querySelectorAll("#branchMultiDrop input.branch-cb");
@@ -4875,57 +4891,75 @@ function _ensureDay(summary, ymd) {
     if (!summary.byDay[ymd]) summary.byDay[ymd] = { trips: 0, success: 0, failed: 0, elec: 0, manual: 0, branches: {} };
     return summary.byDay[ymd];
 }
+const _ADM_SEP = "|~|";
+function _admBsAdd(map, key, fields, inc) {
+    if (!map[key]) { map[key] = {}; fields.forEach(function (f) { map[key][f] = 0; }); }
+    fields.forEach(function (f) { map[key][f] += (inc[f] || 0); });
+}
 function buildDashboardSummaryFromData(vehicles, trips, dues) {
     const summary = {
+        v: 2,
         updatedAt: Date.now(),
         totals: _emptySummaryBucket(),
         byBranch: {},
         byMonth: {},
         byDay: {},
-        byPeriod: {}
+        byPeriod: {},
+        bs: {},
+        services: []
     };
+    const TF = ["trips", "success", "failed", "elec", "manual"];
+    const svcSet = new Set();
+    const vSvc = new Map(), vBr = new Map();
     const vehKeys = new Set();
     (vehicles || []).forEach(v => {
         const plate = normalizeValue(v["رقم اللوحة"] || v["رقم اللوحات"] || "");
         const code = normalizeValue(v["كود الحافلة"] || v["كود"] || "");
         const key = plate || code || ("r" + Math.random());
+        const sType = String(v["نوع الخدمة"] || v["الخدمة"] || "").trim();
+        const br = String(v["الفرع"] || v["اسم الفرع"] || "").trim() || "_غير محدد";
+        if (sType) { svcSet.add(sType); if (plate) vSvc.set(plate, sType); if (code) vSvc.set(code, sType); try { if (plate) globalVehicleToServiceType.set(plate, sType); if (code) globalVehicleToServiceType.set(code, sType); } catch (eG) {} }
+        if (br !== "_غير محدد") { if (plate) vBr.set(plate, br); if (code) vBr.set(code, br); }
         if (vehKeys.has(key)) return;
         vehKeys.add(key);
         summary.totals.vehicles++;
-        const br = String(v["الفرع"] || v["اسم الفرع"] || "").trim() || "_غير محدد";
         _ensureBranch(summary, br).vehicles++;
+        _admBsAdd(summary.bs, br + _ADM_SEP + (sType || "_"), ["vehicles"].concat(TF), { vehicles: 1 });
     });
     (trips || []).forEach(t => {
         const status = String(t["حالة الرحلة"] || t["الحالة"] || "").trim();
-        const br = String(t["الفرع"] || t["اسم الفرع"] || t["المنطقة"] || "").trim() || "_غير محدد";
+        const plate = normalizeValue(t["رقم اللوحة"] || t["رقم اللوحات"] || "");
+        const code = normalizeValue(t["كود الحافلة"] || t["كود"] || "");
+        let br = String(t["الفرع"] || t["اسم الفرع"] || t["المنطقة"] || "").trim();
+        if (!br) br = (plate && vBr.get(plate)) || (code && vBr.get(code)) || "_غير محدد";
+        const sType = String(t["نوع الخدمة"] || t["الخدمة"] || "").trim() || (plate && vSvc.get(plate)) || (code && vSvc.get(code)) || "";
+        if (sType) svcSet.add(sType);
         const dateStr = (typeof onlyDate === "function" ? onlyDate(t["وقت الوردية"] || t["التاريخ"]) : "") || "";
         const ym = dateStr ? dateStr.slice(0, 7) : "";
         const isSuccess = status === "رحلة ناجحة";
         const isFailed = status === "رحلة فاشلة";
         const isManual = typeof isManualAttendance === "function" ? isManualAttendance(t) : false;
         const isElec = typeof hasGateValue === "function" ? hasGateValue(t) : false;
+        const inc = { trips: 1, success: isSuccess ? 1 : 0, failed: isFailed ? 1 : 0, elec: (isSuccess && isElec) ? 1 : 0, manual: (isSuccess && isManual) ? 1 : 0 };
+        const bsKey = br + _ADM_SEP + (sType || "_");
         summary.totals.trips++;
-        if (isSuccess) summary.totals.success++;
-        if (isFailed) summary.totals.failed++;
-        if (isSuccess && isManual) summary.totals.manual++;
-        if (isSuccess && isElec) summary.totals.elec++;
+        summary.totals.success += inc.success; summary.totals.failed += inc.failed;
+        summary.totals.manual += inc.manual; summary.totals.elec += inc.elec;
         const b = _ensureBranch(summary, br);
-        b.trips++; if (isSuccess) b.success++; if (isFailed) b.failed++;
-        if (isSuccess && isManual) b.manual++; if (isSuccess && isElec) b.elec++;
+        b.trips++; b.success += inc.success; b.failed += inc.failed; b.manual += inc.manual; b.elec += inc.elec;
+        _admBsAdd(summary.bs, bsKey, ["vehicles"].concat(TF), inc);
         if (ym) {
             const m = _ensureMonth(summary, ym);
-            m.trips++; if (isSuccess) m.success++; if (isFailed) m.failed++;
+            m.trips++; m.success += inc.success; m.failed += inc.failed;
         }
         if (dateStr) {
             const d = _ensureDay(summary, dateStr);
-            d.trips++; if (isSuccess) d.success++; if (isFailed) d.failed++;
-            if (isSuccess && isManual) d.manual++; if (isSuccess && isElec) d.elec++;
-            if (!d.branches[br]) d.branches[br] = { trips: 0, success: 0, failed: 0, elec: 0, manual: 0 };
-            const db = d.branches[br];
-            db.trips++; if (isSuccess) db.success++; if (isFailed) db.failed++;
-            if (isSuccess && isManual) db.manual++; if (isSuccess && isElec) db.elec++;
+            d.trips++; d.success += inc.success; d.failed += inc.failed; d.manual += inc.manual; d.elec += inc.elec;
+            if (!d.bs) d.bs = {};
+            _admBsAdd(d.bs, bsKey, TF, inc);
         }
     });
+    Object.keys(summary.byDay).forEach(function (k) { delete summary.byDay[k].branches; });
     (dues || []).forEach(drow => {
         const amount = typeof parseDuesMoney === "function"
             ? parseDuesMoney(drow["مبلغ الرحلات"] || drow["المبلغ"] || 0)
@@ -4940,12 +4974,13 @@ function buildDashboardSummaryFromData(vehicles, trips, dues) {
             const rawP = getRawDuesPeriod(drow);
             const pLabel = String(formatDuesPeriodLabel(rawP) || "").replace(/[\/.]/g, "-");
             if (pLabel) {
-                if (!summary.byPeriod[pLabel]) summary.byPeriod[pLabel] = { dues: 0, deductions: 0, sortKey: parseDuesPeriodSortKey(rawP || pLabel) || 0, branches: {} };
+                if (!summary.byPeriod[pLabel]) summary.byPeriod[pLabel] = { dues: 0, deductions: 0, sortKey: parseDuesPeriodSortKey(rawP || pLabel) || 0, bs: {} };
                 const pb = summary.byPeriod[pLabel];
                 pb.dues += amount; pb.deductions += ded;
                 const pbr = String(getDuesBranch(drow) || br || "_غير محدد").trim() || "_غير محدد";
-                if (!pb.branches[pbr]) pb.branches[pbr] = { dues: 0, deductions: 0 };
-                pb.branches[pbr].dues += amount; pb.branches[pbr].deductions += ded;
+                const psv = String((typeof getDuesServiceType === "function" ? getDuesServiceType(drow) : "") || "").trim();
+                if (psv) svcSet.add(psv);
+                _admBsAdd(pb.bs, pbr + _ADM_SEP + (psv || "_"), ["dues", "deductions"], { dues: amount, deductions: ded });
             }
         } catch (ePer) {}
         const b = _ensureBranch(summary, br);
@@ -4955,15 +4990,28 @@ function buildDashboardSummaryFromData(vehicles, trips, dues) {
             m.dues += amount; m.deductions += ded;
         }
     });
+    summary.services = Array.from(svcSet).filter(Boolean).sort();
     return summary;
 }
 async function saveDashboardSummary(summary) {
     if (!summary) return;
+    let sizeBytes = 0;
+    try { sizeBytes = (typeof utf8ByteLength === "function") ? utf8ByteLength(JSON.stringify(summary)) : JSON.stringify(summary).length; } catch (eSz) {}
+    const sizeKB = Math.round(sizeBytes / 1024);
     try {
         await db.collection("system").doc("dashboard_summary").set(summary);
         window.__adminSummary = summary;
-        console.log("[dashboard_summary] saved", summary.totals);
-    } catch (e) { console.warn("[dashboard_summary] save failed", e); }
+        console.log("[dashboard_summary] saved", summary.totals, sizeKB + "KB");
+        if (sizeBytes > 800 * 1024) {
+            try { showAlert("⚠️ تنبيه: حجم ملخص اللوحة وصل " + sizeKB + " كيلوبايت من حد 1024. احذف ملفات الرحلات القديمة التي لم تعد مطلوبة قبل أن يتعذر حفظ الملخص."); } catch (eA) {}
+        }
+    } catch (e) {
+        console.warn("[dashboard_summary] save failed", e, sizeKB + "KB");
+        try {
+            if (sizeBytes > 900 * 1024) showAlert("❌ تعذر حفظ ملخص اللوحة لأن حجمه (" + sizeKB + " كيلوبايت) تجاوز الحد. احذف ملفات الرحلات القديمة ثم اضغط «إعادة حساب ملخص اللوحة». الأرقام الظاهرة للأدمن قد تكون قديمة حتى ذلك الحين.");
+            else showAlert("⚠️ تعذر حفظ ملخص اللوحة. اضغط «إعادة حساب ملخص اللوحة» لاحقاً. (" + (e && e.message ? e.message : e) + ")");
+        } catch (eA2) {}
+    }
 }
 async function rebuildAndSaveDashboardSummary() {
     try {
@@ -5070,8 +5118,102 @@ async function ensureAdminFullData(reason, forceNetwork) {
     return _pr;
 }
 // تجهيز البيانات بعد التحميل الكسول للأدمن (نطاق الفروع + id الرحلات + خرائط الخدمة/الفرع)
+function _admActiveBranchesList() {
+    return (typeof activeBranches !== "undefined" && activeBranches && activeBranches.length)
+        ? activeBranches.slice() : ((typeof activeBranch !== "undefined" && activeBranch) ? [activeBranch] : []);
+}
+function _admKeyFilter(branches, svc) {
+    const bset = branches.length ? new Set(branches.map(function (b) { return normalizeBranchName(b); })) : null;
+    const scoped = (currentRole === "admin" && typeof myBranchScope !== "undefined" && myBranchScope && !myBranchScope.all);
+    return function (key) {
+        const i = key.indexOf(_ADM_SEP);
+        const br = key.slice(0, i), sv = key.slice(i + _ADM_SEP.length);
+        if (scoped && !branchInScope(br)) return false;
+        if (bset && !bset.has(normalizeBranchName(br))) return false;
+        if (svc && svc.length && svc.indexOf(sv) < 0) return false;
+        return true;
+    };
+}
+function _admAgg(summary, branches, svc, from, to) {
+    const ok = _admKeyFilter(branches, svc);
+    const src = { vehicles: 0, trips: 0, success: 0, failed: 0, elec: 0, manual: 0, dues: 0, deductions: 0 };
+    const TF = ["trips", "success", "failed", "elec", "manual"];
+    Object.keys(summary.bs || {}).forEach(function (k) {
+        if (!ok(k)) return;
+        const x = summary.bs[k];
+        src.vehicles += x.vehicles || 0;
+        if (!(from || to)) TF.forEach(function (f) { src[f] += x[f] || 0; });
+    });
+    if (from || to) {
+        Object.keys(summary.byDay || {}).forEach(function (day) {
+            if (from && day < from) return;
+            if (to && day > to) return;
+            const dbs = (summary.byDay[day] || {}).bs || {};
+            Object.keys(dbs).forEach(function (k) {
+                if (!ok(k)) return;
+                TF.forEach(function (f) { src[f] += dbs[k][f] || 0; });
+            });
+        });
+    }
+    return src;
+}
+function _admApplyPeriodCache(byPeriod) {
+    if (!byPeriod || !Object.keys(byPeriod).length) return false;
+    const branches = _admActiveBranchesList();
+    const svc = _svcList();
+    const ok = _admKeyFilter(branches, svc);
+    const arr = Object.keys(byPeriod).map(function (k) {
+        const pb = byPeriod[k] || {};
+        let tot = 0, ded = 0;
+        const svcs = new Set();
+        if (pb.bs) {
+            Object.keys(pb.bs).forEach(function (key) {
+                if (!ok(key)) return;
+                const x = pb.bs[key];
+                tot += x.dues || 0; ded += x.deductions || 0;
+                if (x.dues || x.deductions) svcs.add(key.slice(key.indexOf(_ADM_SEP) + _ADM_SEP.length));
+            });
+        } else if (branches.length && pb.branches) {
+            branches.forEach(function (br) { const x = pb.branches[br]; if (x) { tot += x.dues || 0; ded += x.deductions || 0; } });
+        } else { tot = pb.dues || 0; ded = pb.deductions || 0; }
+        return { period: k, total: tot, deduction: ded, sortKey: pb.sortKey || 0, svcs: Array.from(svcs) };
+    }).filter(function (x) { return x.total || x.deduction; }).sort(function (a, b) { return b.sortKey - a.sortKey; });
+    if (!arr.length) return false;
+    globalDuesPeriodsCache = arr;
+    refreshDuesCardDisplay();
+    return true;
+}
+/** تنبيه على كارت المستحقات للأدمن: المبلغ يشمل أكثر من نوع دعم */
+function _admDuesTypeNote(cur) {
+    try {
+        if (!(currentRole === "admin" || currentRole === "super_admin")) return;
+        const el = document.getElementById("dueMonthLabel");
+        if (!el || !cur) return;
+        if (typeof activeServiceType !== "undefined" && activeServiceType) return;
+        let names = Array.isArray(cur.svcs) ? cur.svcs.slice() : null;
+        if (!names) {
+            const set = new Set();
+            (globalDues || []).forEach(function (d) {
+                if (formatDuesPeriodLabel(getRawDuesPeriod(d)) !== cur.period) return;
+                if (!matchesActiveBranches(getDuesBranch(d))) return;
+                if (!(parseDuesMoney(d["مبلغ الرحلات"] || d["المبلغ"] || 0) || getDuesDeduction(d))) return;
+                set.add(getDuesServiceType(d) || "_");
+            });
+            names = Array.from(set);
+        }
+        if (names.length < 2) return;
+        const shown = names.map(function (n) { return n === "_" ? "غير محدد" : n; });
+        el.innerHTML += '<br><span style="color:#d35400;font-size:11px;">⚠️ المبلغ يشمل أكثر من نوع دعم (' + sanitizeHTML(shown.join(" + ")) + ') — اختر النوع من فلتر الخدمة</span>';
+    } catch (e) {}
+}
 function _admPostFullLoad() {
     applyBranchScopeToData();
+    // الملخص القديم بلا فترات: نبني الفترات من البيانات المحمّلة لتظهر أسهم المستحقات فوراً
+    try {
+        if (!(window.__adminSummary && window.__adminSummary.byPeriod) && (globalDues || []).length) {
+            _admApplyPeriodCache(buildDashboardSummaryFromData([], [], globalDues).byPeriod);
+        }
+    } catch (ePP) {}
     (globalTrips || []).forEach(function (t) {
         if (!t.id) {
             let key = [
@@ -5140,6 +5282,10 @@ function applyAdminSummaryToCards(summary) {
             });
             src = Object.assign({}, src, agg);
         }
+        if (summary.bs) {
+            const _svcSel = _svcList();
+            src = Object.assign({}, src, _admAgg(summary, branches, _svcSel, fromDate, toDate));
+        }
         const elV = document.getElementById("numVehicles");
         const elS = document.getElementById("numSuccess");
         const elF = document.getElementById("numFailed");
@@ -5167,17 +5313,15 @@ function applyAdminSummaryToCards(summary) {
         }
         try {
             if (summary.byPeriod && Object.keys(summary.byPeriod).length) {
-                const arr = Object.keys(summary.byPeriod).map(function (k) {
-                    const pb = summary.byPeriod[k] || {};
-                    let tot = 0, ded = 0;
-                    if (branches.length && pb.branches) {
-                        branches.forEach(function (br) { const x = pb.branches[br]; if (x) { tot += x.dues || 0; ded += x.deductions || 0; } });
-                    } else { tot = pb.dues || 0; ded = pb.deductions || 0; }
-                    return { period: k, total: tot, deduction: ded, sortKey: pb.sortKey || 0 };
-                }).filter(function (x) { return x.total || x.deduction; }).sort(function (a, b) { return b.sortKey - a.sortKey; });
-                if (arr.length) {
-                    globalDuesPeriodsCache = arr;
-                    refreshDuesCardDisplay();
+                if (!_admApplyPeriodCache(summary.byPeriod) && summary.bs) {
+                    globalDuesPeriodsCache = [];
+                    if (duesEl) { duesEl.style.color = "#28a745"; duesEl.innerHTML = "0 ج"; }
+                    const _d0 = document.getElementById("numDuesDeduction");
+                    if (_d0) { _d0.style.display = "block"; _d0.style.color = "#dc3545"; _d0.style.opacity = "0.55"; _d0.innerHTML = "خصومات: 0 ج"; }
+                    const _l0 = document.getElementById("dueMonthLabel");
+                    if (_l0) { _l0.style.color = "#075bb5"; _l0.style.fontSize = "12px"; _l0.style.fontWeight = "bold"; _l0.innerHTML = "لا توجد مستحقات" + ((typeof activeServiceType !== "undefined" && activeServiceType) ? " لنوع: " + sanitizeHTML(_svcLabel()) : ""); }
+                    const _pv = document.getElementById("duesPeriodPrev"), _nx = document.getElementById("duesPeriodNext");
+                    if (_pv) _pv.style.display = "none"; if (_nx) _nx.style.display = "none";
                 }
             }
         } catch (ePc) { console.warn("summary periods", ePc); }
@@ -6454,7 +6598,7 @@ async function exportAdminDataToExcel() {
                     let code = normalizeValue(row["كود الحافلة"] || row["كود"]);
                     sType = (globalVehicleToServiceType && (globalVehicleToServiceType.get(plate) || globalVehicleToServiceType.get(code))) || "";
                 }
-                if (activeServiceType && sType !== activeServiceType) return false;
+                if (activeServiceType && !svcOk(sType)) return false;
                 return true;
             }
 
@@ -9720,6 +9864,19 @@ async function _loadSupplierDataImpl(){
        }
    }
    
+   // أدمن بملخص فقط: أنواع الخدمة (الدعم) وفروع كل نوع من الملخص ليظهر فلتر الخدمة
+   if ((currentRole === "admin" || currentRole === "super_admin") && window.__adminSummary
+       && !(globalVehicles || []).length && !(globalTrips || []).length) {
+       (window.__adminSummary.services || []).forEach(function(sv) { if (sv) serviceTypeSet.add(sv); });
+       Object.keys(window.__adminSummary.bs || {}).forEach(function(k) {
+           let i = k.indexOf("|~|"); let brK = k.slice(0, i), svK = k.slice(i + 3);
+           if (svK && svK !== "_" && brK && brK !== "_غير محدد") {
+               if (!branchesByService.has(svK)) branchesByService.set(svK, new Set());
+               branchesByService.get(svK).add(brK);
+           }
+       });
+   }
+
    // 1) خرائط + أنواع الخدمة من السيارات
    globalVehicles.forEach(d => { 
        if(showAll || normalizeValue(d["رقم المورد"])===activeSap || rowMatchesActiveSupplier(d, activeSap, activeOfficeKeys)){ 
@@ -9759,7 +9916,7 @@ async function _loadSupplierDataImpl(){
    function serviceAllows(sType) {
        if (!activeServiceType) return true; // كل الخدمات
        if (!sType) return false;
-       return sType === activeServiceType;
+       return svcOk(sType);
    }
    globalVehicles.forEach(d => { 
        if(showAll || normalizeValue(d["رقم المورد"])===activeSap || rowMatchesActiveSupplier(d, activeSap, activeOfficeKeys)){ 
@@ -9791,9 +9948,19 @@ async function _loadSupplierDataImpl(){
        } 
    });
 
+   window.__svcCountByBranch = new Map();
+   branchesByService.forEach(function(brs, sv) {
+       brs.forEach(function(br) {
+           let n = (typeof normalizeBranchName === "function") ? normalizeBranchName(br) : String(br).trim();
+           if (!window.__svcCountByBranch.has(n)) window.__svcCountByBranch.set(n, new Set());
+           window.__svcCountByBranch.get(n).add(sv);
+       });
+   });
    window.__branchesForActiveService = new Set();
-   if (activeServiceType && branchesByService.has(activeServiceType)) {
-       branchesByService.get(activeServiceType).forEach(function(br) {
+   let _selBr = new Set();
+   _svcList().forEach(function(sv) { if (branchesByService.has(sv)) branchesByService.get(sv).forEach(function(b) { _selBr.add(b); }); });
+   if (activeServiceType && _selBr.size) {
+       _selBr.forEach(function(br) {
            window.__branchesForActiveService.add(br);
            if (typeof normalizeBranchName === "function") {
                let n = normalizeBranchName(br);
@@ -9900,10 +10067,10 @@ async function _loadSupplierDataImpl(){
    currentSupplierServiceTypes = serviceTypeSet; 
    let serviceHtml = "";
    if(servicesArr.length > 1) {
-       let _svcBtn = activeServiceType ? activeServiceType : "كل الخدمات";
+       let _svcBtn = activeServiceType ? _svcLabel() : "كل الخدمات";
        let _svcItem = function(val, label) {
-           let sel = (val === (activeServiceType || "")) ? " checked" : "";
-           return '<label><input type="checkbox" class="svc-cb" value="'+sanitizeHTML(val)+'"'+sel+' onchange="onServiceRadioChange(this.value)"> '+sanitizeHTML(label)+'</label>';
+           let sel = (val === "" ? !activeServiceType : _svcList().indexOf(val) >= 0) ? " checked" : "";
+           return '<label><input type="checkbox" class="svc-cb" value="'+sanitizeHTML(val)+'"'+sel+' onchange="onServiceCheckboxChange(this)"> '+sanitizeHTML(label)+'</label>';
        };
        serviceHtml = '<div class="branch-multi-wrap" id="serviceMultiWrap">'
          + '<button type="button" class="branch-multi-btn" id="serviceMultiBtn" onclick="toggleServiceDropdown(event)">الخدمة: '+sanitizeHTML(_svcBtn)+' ▾</button>'
@@ -9923,6 +10090,7 @@ async function _loadSupplierDataImpl(){
        }
    }
    document.getElementById("showServiceTypeContainer").innerHTML = serviceHtml;
+   if (window.__svcDropOpen) { let _sd = document.getElementById("serviceMultiDrop"); if (_sd) _sd.classList.add("open"); }
 
    const fromDate = document.getElementById("globalFromDate").value; 
    const toDate = document.getElementById("globalToDate").value;
@@ -9946,7 +10114,7 @@ async function _loadSupplierDataImpl(){
       if(showAll || rowMatchesActiveSupplier(d, activeSap, activeOfficeKeys) || normalizeValue(d["رقم المورد"])===activeSap){
          let b = resolveRowBranch(d);
          let sType = String(d["نوع الخدمة"] || d["الخدمة"] || "").trim();
-         if(matchesActiveBranches(b) && (!activeServiceType || sType === activeServiceType)) {
+         if(matchesActiveBranches(b) && svcOk(sType)) {
              vehiclesKeys.add(normalizeValue(d["رقم اللوحة"] || Math.random()));
              let code = normalizeValue(d["كود الحافلة"] || d["كود"]);
              if(code) codesKeys.add(code);
@@ -9965,7 +10133,7 @@ async function _loadSupplierDataImpl(){
             sType = globalVehicleToServiceType.get(tripPlate) || globalVehicleToServiceType.get(tripCode) || "";
         }
         
-        if(matchesActiveBranches(b) && (!activeServiceType || sType === activeServiceType)) {
+        if(matchesActiveBranches(b) && svcOk(sType)) {
             let date = onlyDate(d["وقت الوردية"] || d["التاريخ"]);
             if((!fromDate || date >= fromDate) && (!toDate || date <= toDate)){
                 totalTrips++; 
@@ -10462,12 +10630,16 @@ function getDuesServiceType(d) {
 function duesMatchesActiveService(d) {
     if (!activeServiceType) return true;
     let sType = getDuesServiceType(d);
-    if (sType) return sType === activeServiceType;
+    if (sType) return svcOk(sType);
     let b = getDuesBranch(d);
     if (!b) return false;
+    // صف مستحقات بلا نوع خدمة: لا ننسبه لنوع محدد إلا إذا كان الفرع فيه هذا النوع فقط (وإلا قد تُحسب مبالغ نوع آخر)
+    let nbc = (typeof normalizeBranchName === "function") ? normalizeBranchName(b) : String(b).trim();
+    let svcSet = window.__svcCountByBranch && window.__svcCountByBranch.get(nbc);
+    if (svcSet && Array.from(svcSet).some(function (x) { return !svcOk(x); })) return false;
     let allowed = window.__branchesForActiveService;
     if (allowed && allowed.size) {
-        let nb = (typeof normalizeBranchName === "function") ? normalizeBranchName(b) : String(b).trim();
+        let nb = nbc;
         if (allowed.has(nb) || allowed.has(b)) return true;
         if (typeof branchesMatch === "function") {
             for (let ab of allowed) {
@@ -10903,7 +11075,22 @@ function sortDuesList(key) {
 function refreshDuesCardDisplay() {
     try {
         let cache = globalDuesPeriodsCache || [];
-        if (!cache.length) return;
+        if (!cache.length) {
+            // لا مستحقات للفلاتر الحالية: صفّر الكارت بدل إبقاء أرقام الفلتر السابق
+            let _e = document.getElementById("numDues");
+            if (_e) { _e.style.color = "#28a745"; _e.innerHTML = "0 ج"; }
+            let _g = document.getElementById("numDuesDeduction");
+            if (_g) { _g.style.display = "block"; _g.style.color = "#dc3545"; _g.style.opacity = "0.55"; _g.innerHTML = "خصومات: 0 ج"; }
+            let _l = document.getElementById("dueMonthLabel");
+            if (_l) {
+                let _svc = (typeof activeServiceType !== "undefined" && activeServiceType) ? activeServiceType : "";
+                _l.innerHTML = _svc ? ("لا توجد مستحقات لنوع: " + sanitizeHTML(_svcLabel())) : "";
+                _l.style.color = "#075bb5"; _l.style.fontSize = "12px"; _l.style.fontWeight = "bold";
+            }
+            let _p = document.getElementById("duesPeriodPrev"), _n = document.getElementById("duesPeriodNext");
+            if (_p) _p.style.display = "none"; if (_n) _n.style.display = "none";
+            return;
+        }
         let idx = cache.findIndex(p => p.period === selectedDuesPeriod);
         if (idx < 0) idx = 0;
         let cur = cache[idx];
@@ -10930,6 +11117,7 @@ function refreshDuesCardDisplay() {
         if (dueMonthLabelEl) {
             let labelParts = [];
             if (cur.period) labelParts.push("فترة: " + cur.period);
+            if (typeof activeServiceType !== "undefined" && activeServiceType) labelParts.push("نوع: " + _svcLabel());
             if (typeof getActiveBranchesLabel === "function" && ((typeof activeBranches !== "undefined" && activeBranches && activeBranches.length) || (typeof activeBranch !== "undefined" && activeBranch))) {
                 labelParts.push("فرع: " + getActiveBranchesLabel());
             } else if (typeof activeBranch !== "undefined" && activeBranch) {
@@ -10940,6 +11128,7 @@ function refreshDuesCardDisplay() {
             dueMonthLabelEl.style.fontSize = "12px";
             dueMonthLabelEl.style.fontWeight = "bold";
         }
+        _admDuesTypeNote(cur);
         let prevBtn = document.getElementById("duesPeriodPrev");
         let nextBtn = document.getElementById("duesPeriodNext");
         if (prevBtn && nextBtn) {
@@ -11059,7 +11248,7 @@ function showData(){
    if(showAll || rowMatchesActiveSupplier(x, activeSap, officeKeys) || normalizeValue(x["رقم المورد"])===activeSap){
     let b = resolveRowBranch(x);
     let sType = String(x["نوع الخدمة"] || x["الخدمة"] || "").trim();
-    if(matchesActiveBranches(b) && (!activeServiceType || sType === activeServiceType)) {
+    if(matchesActiveBranches(b) && svcOk(sType)) {
         let k = (activePanel==="الأكواد") ? normalizeValue(x["كود الحافلة"]||x["كود"]) : normalizeValue(x["رقم اللوحة"]||Math.random());
         if(k && !seen.has(k)){ 
             seen.add(k); 
@@ -11094,7 +11283,7 @@ function showData(){
         sType = globalVehicleToServiceType.get(tripPlate) || globalVehicleToServiceType.get(tripCode) || "";
     }
     
-    if(matchesActiveBranches(b) && (!activeServiceType || sType === activeServiceType)) {
+    if(matchesActiveBranches(b) && svcOk(sType)) {
         let date = onlyDate(x["وقت الوردية"] || x["التاريخ"]);
         if((!from || date >= from) && (!to || date <= to)){
           let status = String(x["حالة الرحلة"]||x["الحالة"]||"").trim();
