@@ -1306,6 +1306,11 @@ function canAdminWrite() {
     if (currentRole === "admin" && adminPermissions && adminPermissions.readonly) return false;
     return currentRole === "admin";
 }
+/** تصدير بيانات الإدارة (يحمّل بيانات تفصيلية فيستهلك قراءات) — بصلاحية من السوبر أدمن */
+function canExportData() {
+    if (currentRole === "super_admin") return true;
+    return currentRole === "admin" && adminPermissions && adminPermissions.exportData === true;
+}
 function canViewAudit() {
     if (currentRole === "super_admin") return true;
     return currentRole === "admin" && adminPermissions && adminPermissions.audit === true;
@@ -4876,7 +4881,8 @@ function buildDashboardSummaryFromData(vehicles, trips, dues) {
         totals: _emptySummaryBucket(),
         byBranch: {},
         byMonth: {},
-        byDay: {}
+        byDay: {},
+        byPeriod: {}
     };
     const vehKeys = new Set();
     (vehicles || []).forEach(v => {
@@ -4930,6 +4936,18 @@ function buildDashboardSummaryFromData(vehicles, trips, dues) {
         const ym = period ? period.slice(0, 7) : "";
         summary.totals.dues += amount;
         summary.totals.deductions += ded;
+        try {
+            const rawP = getRawDuesPeriod(drow);
+            const pLabel = String(formatDuesPeriodLabel(rawP) || "").replace(/[\/.]/g, "-");
+            if (pLabel) {
+                if (!summary.byPeriod[pLabel]) summary.byPeriod[pLabel] = { dues: 0, deductions: 0, sortKey: parseDuesPeriodSortKey(rawP || pLabel) || 0, branches: {} };
+                const pb = summary.byPeriod[pLabel];
+                pb.dues += amount; pb.deductions += ded;
+                const pbr = String(getDuesBranch(drow) || br || "_غير محدد").trim() || "_غير محدد";
+                if (!pb.branches[pbr]) pb.branches[pbr] = { dues: 0, deductions: 0 };
+                pb.branches[pbr].dues += amount; pb.branches[pbr].deductions += ded;
+            }
+        } catch (ePer) {}
         const b = _ensureBranch(summary, br);
         b.dues += amount; b.deductions += ded;
         if (ym) {
@@ -4942,7 +4960,7 @@ function buildDashboardSummaryFromData(vehicles, trips, dues) {
 async function saveDashboardSummary(summary) {
     if (!summary) return;
     try {
-        await db.collection("system").doc("dashboard_summary").set(summary, { merge: true });
+        await db.collection("system").doc("dashboard_summary").set(summary);
         window.__adminSummary = summary;
         console.log("[dashboard_summary] saved", summary.totals);
     } catch (e) { console.warn("[dashboard_summary] save failed", e); }
@@ -5035,6 +5053,7 @@ async function ensureAdminFullData(reason, forceNetwork) {
                     let k = normalizeValue(dd.sapNumber); if (k) globalSupplierDataMap.set(k, dd);
                 });
             } catch (eS) {}
+            try { _admPostFullLoad(); } catch (ePF) { console.warn("postFullLoad", ePF); }
             dataLoaded = true;
             hideLoadingOverlay();
             console.log("[ensureAdminFullData]", reason || "", "trips=", (globalTrips||[]).length, "vehicles=", (globalVehicles||[]).length, "dues=", (globalDues||[]).length);
@@ -5046,7 +5065,36 @@ async function ensureAdminFullData(reason, forceNetwork) {
             return false;
         }
     })();
-    return window.__adminFullDataPromise;
+    const _pr = window.__adminFullDataPromise;
+    _pr.then(function () { if (window.__adminFullDataPromise === _pr) window.__adminFullDataPromise = null; }, function () {});
+    return _pr;
+}
+// تجهيز البيانات بعد التحميل الكسول للأدمن (نطاق الفروع + id الرحلات + خرائط الخدمة/الفرع)
+function _admPostFullLoad() {
+    applyBranchScopeToData();
+    (globalTrips || []).forEach(function (t) {
+        if (!t.id) {
+            let key = [
+                normalizeValue(t["رقم المورد"] || ""),
+                onlyDate(t["وقت الوردية"] || t["التاريخ"] || ""),
+                normalizeValue(t["رقم اللوحة"] || t["رقم اللوحات"] || ""),
+                normalizeValue(t["كود الحافلة"] || t["كود"] || ""),
+                normalizeValue(t["الوردية"] || t["وردية"] || t["وقت الوردية"] || ""),
+                String(t["حالة الرحلة"] || t["الحالة"] || "")
+            ].join("|");
+            t.id = "trip_" + hashString(key);
+        }
+    });
+    globalVehicleToServiceType.clear();
+    if (typeof globalVehicleToBranch !== "undefined" && globalVehicleToBranch && globalVehicleToBranch.clear) globalVehicleToBranch.clear();
+    (globalVehicles || []).forEach(function (d) {
+        let plate = normalizeValue(d["رقم اللوحة"] || d["رقم اللوحات"]);
+        let code = normalizeValue(d["كود الحافلة"] || d["كود"]);
+        let vb = String(d["الفرع"] || d["فرع"] || d["branch"] || d["Branch"] || d["المنطقة"] || "").trim();
+        let st = String(d["نوع الخدمة"] || d["الخدمة"] || "").trim();
+        if (vb && typeof globalVehicleToBranch !== "undefined" && globalVehicleToBranch) { if (plate) globalVehicleToBranch.set(plate, vb); if (code) globalVehicleToBranch.set(code, vb); }
+        if (st) { if (plate) globalVehicleToServiceType.set(plate, st); if (code) globalVehicleToServiceType.set(code, st); }
+    });
 }
 function applyAdminSummaryToCards(summary) {
     if (!summary || !summary.totals) return false;
@@ -5117,6 +5165,22 @@ function applyAdminSummaryToCards(summary) {
             dedEl.innerHTML = (dv > 0 ? "استرداد: " : "خصومات: ") + txt + " ج";
             dedEl.style.opacity = abs ? "1" : "0.55";
         }
+        try {
+            if (summary.byPeriod && Object.keys(summary.byPeriod).length) {
+                const arr = Object.keys(summary.byPeriod).map(function (k) {
+                    const pb = summary.byPeriod[k] || {};
+                    let tot = 0, ded = 0;
+                    if (branches.length && pb.branches) {
+                        branches.forEach(function (br) { const x = pb.branches[br]; if (x) { tot += x.dues || 0; ded += x.deductions || 0; } });
+                    } else { tot = pb.dues || 0; ded = pb.deductions || 0; }
+                    return { period: k, total: tot, deduction: ded, sortKey: pb.sortKey || 0 };
+                }).filter(function (x) { return x.total || x.deduction; }).sort(function (a, b) { return b.sortKey - a.sortKey; });
+                if (arr.length) {
+                    globalDuesPeriodsCache = arr;
+                    refreshDuesCardDisplay();
+                }
+            }
+        } catch (ePc) { console.warn("summary periods", ePc); }
         const _sa = document.getElementById("successAttendance");
         if (_sa && (src.success || 0) > 0 && typeof attendanceStatsHTML === "function") {
             _sa.innerHTML = attendanceStatsHTML(src.elec || 0, src.manual || 0);
@@ -6356,6 +6420,15 @@ async function exportAdminDataToExcel() {
         showAlert("هذا التصدير مخصص للإدارة فقط.");
         return;
     }
+    if (!canExportData()) {
+        showAlert("ليس لديك صلاحية تصدير البيانات. اطلبها من مدير النظام.");
+        return;
+    }
+    // وضع الملخص: البيانات التفصيلية لا تُحمَّل عند الدخول — نحمّلها مرة واحدة عند أول تصدير (ثم من كاش الجهاز)
+    if (typeof ensureAdminFullData === "function") {
+        const okFull = await ensureAdminFullData("التصدير");
+        if (!okFull) return;
+    }
     showAlert("⏳ جاري تجهيز ملف الإكسل حسب الفلاتر المحددة...");
     setTimeout(function() {
         try {
@@ -6764,7 +6837,7 @@ if(currentRole==="admin" || currentRole==="super_admin"){
  else document.getElementById("adminBtn").classList.add("hide");
  document.getElementById("adminDashFilter").classList.remove("hide");
  document.getElementById("showRole").innerHTML= currentRole==="super_admin" ? "الصلاحية: Super Admin" : "الصلاحية: Admin";
- document.getElementById("supplierExportBtn").classList.remove("hide");
+ document.getElementById("supplierExportBtn").classList.toggle("hide", !canExportData());
  let _exLblA = document.getElementById("exportBtnLabel");
  if (_exLblA) _exLblA.textContent = "تصدير";
  document.getElementById("supplierExportBtn").title = "تصدير البيانات (حافلات ورحلات ومستحقات) حسب الفلاتر";
@@ -7109,6 +7182,7 @@ function selectMsgSupplier(sap, name) {
                             <label class="perm-item" title="تقرير الرحلات الفاشلة وتصديره">📊 تقرير الرحلات الفاشلة<input type="checkbox" id="chk_reports"></label>
                             <label class="perm-item" style="border-color:#f5c6cb; color:#842029;" title="مسح كل بيانات السيارات والرحلات والمستحقات المرفوعة">🗑 مسح البيانات المرفوعة<input type="checkbox" id="chk_wipe"></label>
                             <label class="perm-item" title="تنظيف صور الرخص وتحرير مساحة التخزين">🪪 تنظيف صور الرخص<input type="checkbox" id="chk_licenses"></label>
+                            <label class="perm-item" title="تصدير بيانات السيارات والرحلات والمستحقات (يستهلك قراءات من الباقة)">📥 تصدير البيانات<input type="checkbox" id="chk_exportData"></label>
                             <label class="perm-item" title="رفع ملفات جدولة التشغيل/الإيقاف وتحميل القوالب وحذف البنود">📅 رفع بيانات الجدولة<input type="checkbox" id="chk_scheduleUpload"></label>
                             <label class="perm-item" title="اعتماد القرار النهائي (تشغيل/متوقف) على بنود الجدولة">✅ الرد على نتائج الجدولة<input type="checkbox" id="chk_scheduleReply"></label>
                             <label class="perm-item" title="زر مسح طلب نسيان كلمة السر من قائمة الإشعارات فقط — لا يحذف المورد">🔑 مسح إشعار طلب الباسورد<input type="checkbox" id="chk_pwdDelete"></label>
@@ -7700,6 +7774,7 @@ async function createNewAdmin() {
     let p_complaints = document.getElementById("chk_complaints").checked;
     let p_wipe = document.getElementById("chk_wipe") ? document.getElementById("chk_wipe").checked : false;
     let p_licenses = document.getElementById("chk_licenses") ? document.getElementById("chk_licenses").checked : false;
+    let p_exportData = document.getElementById("chk_exportData") ? document.getElementById("chk_exportData").checked : false;
     let p_scheduleUpload = document.getElementById("chk_scheduleUpload") ? document.getElementById("chk_scheduleUpload").checked : false;
     let p_scheduleReply = document.getElementById("chk_scheduleReply") ? document.getElementById("chk_scheduleReply").checked : false;
     let p_pwdDelete = document.getElementById("chk_pwdDelete") ? document.getElementById("chk_pwdDelete").checked : false;
@@ -7785,7 +7860,7 @@ async function createNewAdmin() {
                 permissions: {
                     data: p_data, suppliers: p_suppliers, msgs: p_msgs, reports: p_reports,
                     complaints: p_complaints, wipe: p_wipe, licenses: p_licenses,
-                    scheduleUpload: p_scheduleUpload, scheduleReply: p_scheduleReply,
+                    scheduleUpload: p_scheduleUpload, scheduleReply: p_scheduleReply, exportData: p_exportData,
                     pwdDelete: p_pwdDelete, audit: p_audit, readonly: p_readonly,
                     branchesManage: p_branchesManage, branchesAll: _scopeSel.all, branchIds: _scopeSel.all ? [] : _scopeSel.ids
                 },
@@ -7932,6 +8007,7 @@ async function loadAdminsList() {
                             <label class="perm-item" title="التقارير">تقرير الرحلات الفاشلة<input type="checkbox" id="edit_p_rep_${doc.id}" ${p.reports?'checked':''} ${d.role==='super_admin'?'disabled':''}></label>
                             <label class="perm-item" style="border-color:#f5c6cb; color:#842029;" title="مسح البيانات المرفوعة">مسح البيانات المرفوعة<input type="checkbox" id="edit_p_wipe_${doc.id}" ${p.wipe?'checked':''} ${d.role==='super_admin'?'disabled':''}></label>
                             <label class="perm-item" title="الرخص">تنظيف صور الرخص<input type="checkbox" id="edit_p_lic_${doc.id}" ${p.licenses?'checked':''} ${d.role==='super_admin'?'disabled':''}></label>
+                            <label class="perm-item" title="تصدير البيانات">📥 تصدير البيانات<input type="checkbox" id="edit_p_exp_${doc.id}" ${p.exportData?'checked':''} ${d.role==='super_admin'?'disabled':''}></label>
                             <label class="perm-item" title="رفع بيانات الجدولة">📅 رفع بيانات الجدولة<input type="checkbox" id="edit_p_schUp_${doc.id}" ${p.scheduleUpload?'checked':''} ${d.role==='super_admin'?'disabled':''}></label>
                             <label class="perm-item" title="الرد على نتائج الجدولة">✅ الرد على نتائج الجدولة<input type="checkbox" id="edit_p_schRep_${doc.id}" ${p.scheduleReply?'checked':''} ${d.role==='super_admin'?'disabled':''}></label>
                             <label class="perm-item" title="مسح إشعار طلب الباسورد فقط">مسح إشعار طلب الباسورد<input type="checkbox" id="edit_p_pwd_${doc.id}" ${p.pwdDelete?'checked':''} ${d.role==='super_admin'?'disabled':''}></label>
@@ -8031,6 +8107,7 @@ async function updateAdminPerms(uid) {
             complaints: document.getElementById("edit_p_comp_" + uid).checked,
             wipe: document.getElementById("edit_p_wipe_" + uid) ? document.getElementById("edit_p_wipe_" + uid).checked : false,
             licenses: document.getElementById("edit_p_lic_" + uid) ? document.getElementById("edit_p_lic_" + uid).checked : false,
+            exportData: document.getElementById("edit_p_exp_" + uid) ? document.getElementById("edit_p_exp_" + uid).checked : false,
             scheduleUpload: document.getElementById("edit_p_schUp_" + uid) ? document.getElementById("edit_p_schUp_" + uid).checked : false,
             scheduleReply: document.getElementById("edit_p_schRep_" + uid) ? document.getElementById("edit_p_schRep_" + uid).checked : false,
             pwdDelete: document.getElementById("edit_p_pwd_" + uid) ? document.getElementById("edit_p_pwd_" + uid).checked : false,
@@ -10103,7 +10180,7 @@ firebase.auth().onAuthStateChanged(async function(user){
              else document.getElementById("adminBtn").classList.add("hide");
              document.getElementById("adminDashFilter").classList.remove("hide");
              document.getElementById("showRole").innerHTML= currentRole==="super_admin" ? "الصلاحية: Super Admin" : "الصلاحية: Admin";
-             document.getElementById("supplierExportBtn").classList.remove("hide");
+             document.getElementById("supplierExportBtn").classList.toggle("hide", !canExportData());
              let _exLbl = document.getElementById("exportBtnLabel");
              if (_exLbl) _exLbl.textContent = "تصدير";
              document.getElementById("supplierExportBtn").title = "تصدير البيانات (حافلات ورحلات ومستحقات) حسب الفلاتر";
