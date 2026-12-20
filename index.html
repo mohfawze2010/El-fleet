@@ -874,7 +874,7 @@ if (typeof XLSX === "undefined" || !XLSX.style_version) {
         <b id="creditName" style="display:none;"></b><br>
         <span id="creditOrg" style="display:none;"></span><br>
         <span id="creditMail" style="display:none;"></span>
-        <div style="margin-top:6px; font-size:11px; color:#888;">الإصدار: <span id="appVersionLabel">V1.1</span></div>
+        <div style="margin-top:6px; font-size:11px; color:#888;">الإصدار: <span id="appVersionLabel">V5.1.3</span></div>
     </div>
 </div>
 
@@ -1285,7 +1285,7 @@ let appSettings = {
     designerName: "",
     designerEmail: "",
     designerOrg: "",
-    displayVersion: "V1.1",
+    displayVersion: "V5.1.3",
     tripsPeriodNote: "",
     tripsPeriodFrom: "",
     tripsPeriodTo: "",
@@ -1448,7 +1448,7 @@ async function loadAppSettings() {
                 designerName: d.designerName || "",
                 designerEmail: d.designerEmail || "",
                 designerOrg: d.designerOrg || "",
-                displayVersion: d.displayVersion || "V1.1",
+                displayVersion: d.displayVersion || "V5.1.3",
                 tripsPeriodNote: d.tripsPeriodNote || "",
                 tripsPeriodFrom: d.tripsPeriodFrom || "",
                 tripsPeriodTo: d.tripsPeriodTo || "",
@@ -1539,7 +1539,7 @@ function applyAppBranding() {
                 elMail.style.display = "";
             } else { elMail.innerHTML = ""; elMail.style.display = "none"; }
         }
-        let ver = (appSettings.displayVersion || "").trim() || (typeof APP_DISPLAY_VERSION !== "undefined" ? APP_DISPLAY_VERSION : "V1.1");
+        let ver = (appSettings.displayVersion || "").trim() || (typeof APP_DISPLAY_VERSION !== "undefined" ? APP_DISPLAY_VERSION : "V5.1.3");
         if (elVer) elVer.textContent = ver;
         let elVerAdmin = document.getElementById("appVersionAdmin");
         if (elVerAdmin) elVerAdmin.textContent = ver;
@@ -1593,7 +1593,7 @@ async function saveAppSettings() {
     let dName = ((document.getElementById("setDesignerName") || {}).value || "").trim();
     let dEmail = ((document.getElementById("setDesignerEmail") || {}).value || "").trim();
     let dOrg = ((document.getElementById("setDesignerOrg") || {}).value || "").trim();
-    let dVer = ((document.getElementById("setDisplayVersion") || {}).value || "").trim() || "V1.1";
+    let dVer = ((document.getElementById("setDisplayVersion") || {}).value || "").trim() || "V5.1.3";
     let fromP = ((document.getElementById("setTripsPeriodFrom") || {}).value || "").trim();
     let toP = ((document.getElementById("setTripsPeriodTo") || {}).value || "").trim();
     let tPeriod = "";
@@ -1621,7 +1621,7 @@ async function saveAppSettings() {
             designerName: appSettings.designerName || "",
             designerEmail: appSettings.designerEmail || "",
             designerOrg: appSettings.designerOrg || "",
-            displayVersion: appSettings.displayVersion || "V1.1",
+            displayVersion: appSettings.displayVersion || "V5.1.3",
             tripsPeriodNote: appSettings.tripsPeriodNote || "",
             tripsPeriodFrom: appSettings.tripsPeriodFrom || "",
             tripsPeriodTo: appSettings.tripsPeriodTo || "",
@@ -1677,12 +1677,12 @@ async function resetAppSettingsDefaults() {
     appSettings.designerName = "";
     appSettings.designerEmail = "";
     appSettings.designerOrg = "";
-    appSettings.displayVersion = "V1.1";
+    appSettings.displayVersion = "V5.1.3";
     appSettings.tripsPeriodNote = "";
     appSettings.tripsPeriodFrom = "";
     appSettings.tripsPeriodTo = "";
     ["setAppName","setAppShort","setCompanyNote","setDesignerName","setDesignerEmail","setDesignerOrg","setDisplayVersion","setTripsPeriodFrom","setTripsPeriodTo"].forEach(id => {
-        let el = document.getElementById(id); if (el) el.value = (id === "setDisplayVersion" ? "V1.1" : "");
+        let el = document.getElementById(id); if (el) el.value = (id === "setDisplayVersion" ? "V5.1.3" : "");
     });
     let prev = document.getElementById("setLogoPreview");
     if (prev) { prev.removeAttribute("src"); prev.style.display = "none"; }
@@ -1692,7 +1692,7 @@ async function resetAppSettingsDefaults() {
         await db.collection("system").doc("appSettings").set({
             appName: "", appShortName: "", logoDataUrl: "", companyNote: "",
             designerName: "", designerEmail: "", designerOrg: "",
-            displayVersion: "V1.1", tripsPeriodNote: "", tripsPeriodFrom: "", tripsPeriodTo: "",
+            displayVersion: "V5.1.3", tripsPeriodNote: "", tripsPeriodFrom: "", tripsPeriodTo: "",
             updatedAt: Date.now(),
             updatedBy: currentUserName || "super_admin"
         }, { merge: true });
@@ -2164,7 +2164,7 @@ function refreshNewAdminScopePicker() {
 
 /** غيّر هذا الرقم مع كل إصدار منطق جديد لإبطال كاش IndexedDB تلقائياً */
 const APP_LOGIC_VERSION = "9.8";
-const APP_DISPLAY_VERSION = "V1.1";
+const APP_DISPLAY_VERSION = "V5.1.3";
 (function invalidateStaleAppCache() {
     try {
         let prev = localStorage.getItem("elaraby_app_logic_ver");
@@ -2987,7 +2987,7 @@ async function openAnalysisPanel() {
     window.__anaQuery = "";
     window.__anaTbl = { key: "manual", dir: "desc" };
     window.__anaSeries = { success: true, failed: true, elec: true, manual: true };
-    window.__anaLabels = !!window.__anaLabels; // عرض الأرقام داخل دوائر على المنحنى
+    window.__anaLabels = (window.__anaLabels === undefined) ? true : !!window.__anaLabels; // الأرقام ظاهرة افتراضياً ويمكن إخفاؤها
 
     const inp = "padding:6px;border:1px solid #ccc;border-radius:6px;width:100%;box-sizing:border-box;font-family:inherit;";
     const lbl = "font-size:11px;font-weight:bold;color:#555;display:block;margin-bottom:2px;";
@@ -2996,8 +2996,8 @@ async function openAnalysisPanel() {
             <div style="font-size:12px;font-weight:bold;margin-bottom:6px;">🎛️ فلاتر التحليل</div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;">
                 <div><label style="${lbl}">📈 نوع التحليل</label><select style="${inp}" onchange="anaSetKind(this.value)"><option value="trips">الرحلات</option><option value="dues">المستحقات</option></select></div>
-                <div><label style="${lbl}">🚌 الخدمة</label><select style="${inp}" onchange="window.__anaF.service=this.value;renderAnalysisView();"><option value="">كل الخدمات</option>${svcList.map(t => `<option value="${sanitizeHTML(t)}">${sanitizeHTML(t)}</option>`).join("")}</select></div>
-                <div><label style="${lbl}">🏢 الفرع</label><select style="${inp}" onchange="window.__anaF.branch=this.value;renderAnalysisView();"><option value="">كل الفروع</option>${brList.map(b => `<option value="${sanitizeHTML(b)}">${sanitizeHTML(b)}</option>`).join("")}</select></div>
+                ${svcList.length > 1 ? `<div><label style="${lbl}">🚌 الخدمة</label><select style="${inp}" onchange="window.__anaF.service=this.value;renderAnalysisView();"><option value="">كل الخدمات</option>${svcList.map(t => `<option value="${sanitizeHTML(t)}">${sanitizeHTML(t)}</option>`).join("")}</select></div>` : ""}
+                ${brList.length > 1 ? `<div><label style="${lbl}">🏢 الفرع</label><select style="${inp}" onchange="window.__anaF.branch=this.value;renderAnalysisView();"><option value="">كل الفروع</option>${brList.map(b => `<option value="${sanitizeHTML(b)}">${sanitizeHTML(b)}</option>`).join("")}</select></div>` : ""}
                 ${isSupRole ? "" : `<div><label style="${lbl}">👁️ عرض النتائج</label><select style="${inp}" onchange="window.__anaF.view=this.value;window.__anaQuery='';renderAnalysisView();"><option value="sup">الموردين</option><option value="code">الأكواد</option></select></div>
                 <div><label style="${lbl}">🚚 المورد</label><select style="${inp}" onchange="window.__anaF.sap=this.value;renderAnalysisView();"><option value="">كل الموردين</option>${supList.map(s => `<option value="${sanitizeHTML(s[0])}">${sanitizeHTML(s[1])} (${sanitizeHTML(s[0])})</option>`).join("")}</select></div>`}
                 <div id="anaDateBox" style="display:contents;">
@@ -5839,7 +5839,7 @@ async function downloadSystemBackup() {
     showAlert("⏳ جاري تجهيز النسخة الاحتياطية...");
     try {
         let backup = {
-            version: (typeof APP_DISPLAY_VERSION !== "undefined" ? APP_DISPLAY_VERSION : "V1.1"),
+            version: (typeof APP_DISPLAY_VERSION !== "undefined" ? APP_DISPLAY_VERSION : "V5.1.3"),
             exportedAt: new Date().toISOString(),
             exportedBy: currentUserName || "",
             appSettings: Object.assign({}, appSettings, { logoDataUrl: appSettings.logoDataUrl ? "[logo omitted in text backup — re-upload if needed]" : "" }),
@@ -7124,7 +7124,7 @@ function switchAdminTab(tabId, btnElement) {
         if (de) de.value = appSettings.designerEmail || '';
         if (dog) dog.value = appSettings.designerOrg || '';
         let dv = document.getElementById('setDisplayVersion');
-        if (dv) dv.value = appSettings.displayVersion || 'V1.1';
+        if (dv) dv.value = appSettings.displayVersion || 'V5.1.3';
         let pf = document.getElementById('setTripsPeriodFrom');
         let pt = document.getElementById('setTripsPeriodTo');
         if (pf) pf.value = appSettings.tripsPeriodFrom || '';
@@ -7297,7 +7297,7 @@ function selectMsgSupplier(sap, name) {
       <button id="btn-tab-audit" class="tab-btn hide" onclick="switchAdminTab('tab-audit', this)">📋 سجل العمليات</button>
       <button id="btn-tab-settings" class="tab-btn hide" onclick="switchAdminTab('tab-settings', this)">⚙️ الإعدادات</button>
     </div>
-    <div style="text-align:center; font-size:10px; color:#888; margin:-6px 0 8px 0;">الإصدار <span id="appVersionAdmin">V1.1</span></div>
+    <div style="text-align:center; font-size:10px; color:#888; margin:-6px 0 8px 0;">الإصدار <span id="appVersionAdmin">V5.1.3</span></div>
 
     <div id="adminResult" style="font-weight: bold; font-size:12px; color: #075bb5; background:#e9f5ff; padding:10px; border-radius:8px; text-align:center; margin-bottom:10px; border:1px solid #cce5ff;">مرحباً بك في لوحة الإدارة</div>
 
@@ -7544,7 +7544,8 @@ function selectMsgSupplier(sap, name) {
                         <input type="text" id="manualSupName" placeholder="اسم المورد" style="margin:0; font-size:12px; padding:8px;">
                         <input type="text" id="manualSupSap" placeholder="رقم ساب" style="margin:0; font-size:12px; padding:8px;">
                         <input type="text" id="manualSupOffice" placeholder="اسم المكتب" style="margin:0; font-size:12px; padding:8px;">
-                        <input type="text" id="manualSupPhone" placeholder="رقم الهاتف (للدخول)" style="margin:0; font-size:12px; padding:8px;">
+                        <input type="text" id="manualSupPhone" placeholder="رقم الهاتف أو الجيميل (للدخول)" style="margin:0; font-size:12px; padding:8px;">
+                        <input type="text" id="manualSupPhoneOpt" placeholder="هاتف إضافي (اختياري عند الدخول بالجيميل)" style="margin:0; font-size:12px; padding:8px;">
                         <input type="text" id="manualSupPass" placeholder="كلمة المرور الافتراضية" style="margin:0; font-size:12px; padding:8px; grid-column: 1 / -1;">
                     </div>
                     <div class="upload-acc-actions" style="margin-top:8px;">
@@ -7559,7 +7560,7 @@ function selectMsgSupplier(sap, name) {
                     <p class="upload-acc-title">📁 إنشاء حسابات مجمعة (إكسيل)</p>
                 </div>
                 <div class="upload-acc-body">
-                    <p style="font-size:11px; color:#666; margin-top:0;">ارفع ملف إكسيل: رقم ساب، اسم المورد، اسم المكتب، رقم الهاتف، كلمة المرور.</p>
+                    <p style="font-size:11px; color:#666; margin-top:0;">ارفع ملف إكسيل: رقم ساب، اسم المورد، اسم المكتب، رقم الحساب (جيميل أو رقم هاتف للدخول)، رقم الهاتف (للتواصل فقط)، كلمة المرور. إن غاب عمود «رقم الحساب» يُستخدم «رقم الهاتف» للدخول كما كان.</p>
                     <div class="upload-acc-actions" style="flex-wrap:wrap; gap:8px;">
                         <button type="button" class="btn-sm" onclick="downloadExcelTemplate('suppliers')" style="background:#17a2b8; width:auto !important;">📄 تحميل قالب</button>
                         <button type="button" class="btn-sm" onclick="bulkUploadSuppliers('suppliersFile')" style="background:#6c757d; width:auto !important;">📥 رفع وإنشاء</button>
@@ -8288,19 +8289,39 @@ async function createManualSupplier() {
     let name = document.getElementById("manualSupName").value.trim();
     let sap = document.getElementById("manualSupSap").value.trim();
     let office = document.getElementById("manualSupOffice").value.trim();
-    let phone = document.getElementById("manualSupPhone").value.trim().replace(/[^0-9]/g, "");
+    let loginRaw = document.getElementById("manualSupPhone").value.trim();
+    let phoneOptEl = document.getElementById("manualSupPhoneOpt");
     let pass = document.getElementById("manualSupPass").value.trim();
-    
-    if(!name || !sap || !phone || !pass) { showAlert("يرجى ملء جميع الحقول."); return; }
-    
+    let useEmail = loginRaw.indexOf("@") >= 0;
+    let email = "";
+    let phone = "";
+    if (useEmail) {
+        email = loginRaw.toLowerCase().replace(/\s+/g, "");
+        if (!isRealEmailLogin(email)) { showAlert("صيغة البريد الإلكتروني غير صحيحة. مثال: name@gmail.com"); return; }
+        phone = String((phoneOptEl && phoneOptEl.value) || "").replace(/[^0-9]/g, "");
+    } else {
+        phone = loginRaw.replace(/[^0-9]/g, "");
+    }
+
+    if(!name || !sap || !(useEmail ? email : phone) || !pass) { showAlert("يرجى ملء جميع الحقول."); return; }
+    if (useEmail && pass.length < 6) { showAlert("كلمة المرور 6 أحرف على الأقل."); return; }
+
     document.getElementById("adminResult").innerHTML = "⏳ جاري إنشاء الحساب يدوياً...";
-    let authEmail = phone + "@elaraby.local";
-    
+    let authEmail = useEmail ? email : (phone + "@elaraby.local");
+
     try {
-        const oldSnap = await db.collection("suppliers").where("phone", "==", phone).get();
-        let batch = db.batch();
-        oldSnap.docs.forEach(doc => batch.delete(doc.ref));
-        if(!oldSnap.empty) await batch.commit();
+        if (phone) {
+            const oldSnap = await db.collection("suppliers").where("phone", "==", phone).get();
+            let batch = db.batch();
+            oldSnap.docs.forEach(doc => batch.delete(doc.ref));
+            if(!oldSnap.empty) await batch.commit();
+        }
+        if (useEmail) {
+            const oldSnapE = await db.collection("suppliers").where("email", "==", email).get();
+            let batchE = db.batch();
+            oldSnapE.docs.forEach(doc => batchE.delete(doc.ref));
+            if(!oldSnapE.empty) await batchE.commit();
+        }
     } catch(e) {}
     
     try {
@@ -8311,19 +8332,29 @@ async function createManualSupplier() {
         const data = await res.json();
         
         if (data.error) {
-            document.getElementById("adminResult").innerHTML = "❌ خطأ: الحساب موجود مسبقاً في Authentication. يرجى حذفه من الفايربيز أولاً.";
+            let errMsg = (data.error && data.error.message) ? String(data.error.message) : "";
+            if (/EMAIL_EXISTS/i.test(errMsg) || !errMsg) {
+                document.getElementById("adminResult").innerHTML = "❌ خطأ: الحساب موجود مسبقاً في Authentication. يرجى حذفه من الفايربيز أولاً.";
+            } else {
+                document.getElementById("adminResult").innerHTML = "❌ خطأ: " + sanitizeHTML(errMsg);
+            }
         } else {
             let uid = data.localId;
-            await db.collection("suppliers").doc(uid).set({
+            let supDoc = {
                 officeName: office, ownerName: name, sapNumber: normalizeValue(sap),
                 phone: phone, authEmail: authEmail, readMessages: [],
                 isActive: true, 
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
-            });
+            };
+            if (useEmail) { supDoc.email = email; supDoc.loginId = email; }
+            await db.collection("suppliers").doc(uid).set(supDoc);
             try { await saveCredential(uid, "supplier", pass); } catch (e) { console.warn("cred", e); }
-            document.getElementById("adminResult").innerHTML = "✅ تم إضافة المورد بنجاح!";
+            document.getElementById("adminResult").innerHTML = useEmail
+                ? "✅ تم إضافة المورد بنجاح! الدخول بالجيميل، ويمكنه استعادة كلمة المرور بنفسه من «نسيت كلمة المرور»."
+                : "✅ تم إضافة المورد بنجاح!";
             document.getElementById("manualSupName").value = ""; document.getElementById("manualSupSap").value = "";
             document.getElementById("manualSupOffice").value = ""; document.getElementById("manualSupPhone").value = "";
+            if (phoneOptEl) phoneOptEl.value = "";
             document.getElementById("manualSupPass").value = "";
             searchSupplierForPasswordReset();
         }
@@ -8544,20 +8575,39 @@ async function bulkUploadSuppliers(inputId) {
         
         for(let i=0; i<rows.length; i++) {
             let row = rows[i];
-            let phone = String(row["رقم الهاتف"] || "").trim().replace(/[^0-9]/g, "");
             let sap = String(row["رقم ساب"] || "").trim();
             let name = String(row["اسم المورد"] || "").trim();
             let office = String(row["اسم المكتب"] || "").trim();
             let pass = String(row["كلمة المرور"] || "").trim();
-            
-            if(!phone || !sap || !pass || phone.length < 10) { errorCount++; continue; }
-            let authEmail = phone + "@elaraby.local";
+            // «رقم الحساب» = معرّف الدخول: جيميل حقيقي يُقبل كما هو، ورقم الهاتف يُحوَّل لبريد داخلي. «رقم الهاتف» خانة للهاتف فقط.
+            let acct = String(row["رقم الحساب"] || row["الحساب"] || row["البريد الإلكتروني"] || row["الجيميل"] || row["الميل"] || "").trim();
+            let phoneCol = String(row["رقم الهاتف"] || "").trim().replace(/[^0-9]/g, "");
+            let email = "", phone = "", authEmail = "";
+            if (acct.indexOf("@") >= 0) {
+                email = acct.toLowerCase().replace(/\s+/g, "");
+                if (!isRealEmailLogin(email) || pass.length < 6) { errorCount++; continue; }
+                phone = phoneCol;
+                authEmail = email;
+            } else {
+                phone = (acct ? acct.replace(/[^0-9]/g, "") : phoneCol);
+                if (!phone || phone.length < 10) { errorCount++; continue; }
+                authEmail = phone + "@elaraby.local";
+            }
+            if(!sap || !pass) { errorCount++; continue; }
             
             try {
-                const oldSnap = await db.collection("suppliers").where("phone", "==", phone).get();
-                let batch = db.batch();
-                oldSnap.docs.forEach(doc => batch.delete(doc.ref));
-                if(!oldSnap.empty) await batch.commit();
+                if (phone) {
+                    const oldSnap = await db.collection("suppliers").where("phone", "==", phone).get();
+                    let batch = db.batch();
+                    oldSnap.docs.forEach(doc => batch.delete(doc.ref));
+                    if(!oldSnap.empty) await batch.commit();
+                }
+                if (email) {
+                    const oldSnapE = await db.collection("suppliers").where("email", "==", email).get();
+                    let batchE = db.batch();
+                    oldSnapE.docs.forEach(doc => batchE.delete(doc.ref));
+                    if(!oldSnapE.empty) await batchE.commit();
+                }
             } catch(e) {}
             
             try {
@@ -8571,12 +8621,14 @@ async function bulkUploadSuppliers(inputId) {
                     errorCount++; 
                 } else {
                     let uid = data.localId;
-                    await db.collection("suppliers").doc(uid).set({
+                    let _supDoc = {
                         officeName: office, ownerName: name, sapNumber: normalizeValue(sap),
                         phone: phone, authEmail: authEmail, readMessages: [],
                         isActive: true,
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                    });
+                    };
+                    if (email) { _supDoc.email = email; _supDoc.loginId = email; }
+                    await db.collection("suppliers").doc(uid).set(_supDoc);
                     try { await saveCredential(uid, "supplier", pass); } catch (e) { console.warn("cred", e); }
                     successCount++;
                 }
@@ -8603,7 +8655,7 @@ async function searchSupplierForPasswordReset() {
         
         snap.forEach(doc => {
             let d = doc.data(); d.uid = doc.id;
-            let str = robustNormalize(d.ownerName + " " + d.officeName + " " + d.sapNumber + " " + d.phone);
+            let str = robustNormalize(d.ownerName + " " + d.officeName + " " + d.sapNumber + " " + d.phone + " " + (d.email || ""));
             if (terms.every(t => str.includes(t))) matched.push(d);
         });
         
@@ -8621,7 +8673,7 @@ async function searchSupplierForPasswordReset() {
             html += `
             <div style="background:#f3f6fb; border:1px solid #ddd; padding:10px; border-radius:8px; margin-top:8px;">
                 <b style="color:#075bb5;">${sanitizeHTML(s.ownerName)}</b> ${statusText} | <b>${sanitizeHTML(s.officeName)}</b><br>
-                <span style="color:#555; font-size:11px;"><b>هاتف:</b> ${sanitizeHTML(s.phone) || "غير مسجل"} | <b>ساب:</b> ${sanitizeHTML(s.sapNumber)}</span><br>
+                <span style="color:#555; font-size:11px;"><b>هاتف:</b> ${sanitizeHTML(s.phone) || "غير مسجل"}${s.email ? " | <b>الدخول بالجيميل:</b> " + sanitizeHTML(s.email) : ""} | <b>ساب:</b> ${sanitizeHTML(s.sapNumber)}</span><br>
                 <span style="color:#555; font-size:11px; background:#e9ecef; padding:2px 5px; border-radius:4px; margin-top:4px; display:inline-block;">
                     <b>كلمة المرور:</b> 
                     <span id="pass_${s.uid}" style="color:#d9534f; font-weight:bold; font-size:13px; display:none;">${currentPass}</span>
@@ -8660,7 +8712,8 @@ async function exportSuppliersToExcel() {
                 "حالة الحساب": d.isActive === false ? "موقوف" : "نشط",
                 "اسم المكتب": d.officeName || "",
                 "رقم ساب": d.sapNumber || "",
-                "رقم الهاتف (للدخول)": d.phone || "",
+                "رقم الحساب (للدخول)": d.email || d.phone || "",
+                "رقم الهاتف": d.phone || "",
                 "كلمة المرور المسجلة": credOf(doc.id) || "غير مسجلة (حساب قديم)"
             });
         });
@@ -12498,8 +12551,8 @@ function downloadExcelTemplate(type) {
         sample = ["اسم المورد مثال", "12345", "2026-09", "قويسنا", "خطوط فرعية", "1500", "200", "TRIP001", "أ ب ج 1234", "قويسنا - بركة السبع", "أتوبيس 50 راكب", "30", "تلف الملصق"];
         fileName = "قالب_المستحقات.xlsx";
     } else if (type === "suppliers") {
-        headers = ["رقم ساب", "اسم المورد", "اسم المكتب", "رقم الهاتف", "كلمة المرور"];
-        sample = ["12345", "اسم المورد", "اسم المكتب", "01012345678", "Pass123"];
+        headers = ["رقم ساب", "اسم المورد", "اسم المكتب", "رقم الحساب", "رقم الهاتف", "كلمة المرور"];
+        sample = ["12345", "اسم المورد", "اسم المكتب", "name@gmail.com", "01012345678", "Pass123"];
         fileName = "قالب_الموردين.xlsx";
     } else if (type === "delegates") {
         headers = ["اسم المفوض", "رقم الهاتف", "كلمة المرور"];
